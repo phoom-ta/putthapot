@@ -1,14 +1,45 @@
 [
-  {
-    "id": "dana",
-    "title": "ทานในพุทธพจน์",
-    "pali": "dāna",
-    "question": "ทานให้ผลอย่างไร และผลนั้นขึ้นอยู่กับอะไรบ้าง ในพุทธพจน์ที่ตรัสเรื่องการให้",
-    "updated": "2026-11-22",
-    "version": 4,
-    "sections": 9,
-    "suttas": 63,
-    "figures": 17,
-    "shape": "cycle"
-  }
+ {
+  "id": "dana",
+  "title": "ทานในพุทธพจน์",
+  "pali": "dāna",
+  "question": "ทานให้ผลอย่างไร และผลนั้นขึ้นอยู่กับอะไรบ้าง ในพุทธพจน์ที่ตรัสเรื่องการให้",
+  "updated": "2026-11-26",
+  "version": 4,
+  "sections": 10,
+  "suttas": 75,
+  "figures": 22,
+  "shape": "cycle",
+  "order": 1
+ },
+ {
+  "id": "paticcasamuppada-birth",
+  "title": "ปฏิจจสมุปบาท",
+  "pali": "paṭiccasamuppāda",
+  "question": "ปฏิจจสมุปบาทตามพุทธพจน์ ไล่อย่างไรทั้งฝั่งเกิดและฝั่งดับ แต่ละข้อคืออะไร และข้อไหนที่ตัวบทไม่ตรัส",
+  "updated": "2026-11-23",
+  "version": 3,
+  "sections": 10,
+  "suttas": 84,
+  "figures": 39,
+  "shape": "chain",
+  "icon": "links",
+  "color": "g3",
+  "order": 2
+ },
+ {
+  "order": 3,
+  "id": "ariya-puggala",
+  "title": "อริยบุคคล",
+  "pali": "ariyasāvaka · aṭṭha puggalā",
+  "question": "ตามพุทธพจน์ อริยบุคคลแต่ละขั้นคือใคร ตัวบทวัดขั้นด้วยอะไร และมีอะไรที่ตรัสร่วมกันทุกขั้น",
+  "updated": "2026-12-09",
+  "version": 3,
+  "sections": 12,
+  "suttas": 79,
+  "figures": 30,
+  "shape": "ladder",
+  "icon": "ladder",
+  "color": "g4"
+ }
 ]
