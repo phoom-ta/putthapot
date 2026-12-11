@@ -1,0 +1,42 @@
+"""ตัวชี้วัดแบบกันไว้ (hold-out): ในแต่ละข้อไทย ถ้าจำนวน 'ภิกษุทั้งหลาย' = จำนวนท่อนบาลีที่มี bhikkhave
+คำที่ k ต้องอยู่ในช่วงไทยของท่อน bhikkhave ลำดับที่ k (ต้องรันตัวจับคู่ด้วย SM_HOLD=1)"""
+import json, sys, re
+sys.path.insert(0, 'build')
+import spk_align as A
+D = 'site/data'; S = json.load(open(sys.argv[1]))
+PRE = __import__('re').match(r'[a-z]+', next(iter(S))).group(0)
+I = {m['id']: m for m in json.load(open(f'{D}/{PRE}-index.json'))}
+TH, G = {}, {}
+ok = near = n = 0
+for sid, o in S.items():
+    segs = []
+    for i_ in o.get('ids', [o.get('sid', sid)]):
+        g = I[i_]['g']; G.setdefault(g, {s['id']: s['segs'] for s in json.load(open(f'{D}/{PRE}-{g}.json'))}); segs += G[g][i_]
+    v = o['v']; TH.setdefault(v, json.load(open(f'{D}/th-v{v:02d}.json'))); X = TH[v][o['u']]['x']
+    span = {k: (a, b) for k, a, b in o['m']}
+    order = [k for k, a, b in o['m']]
+    pos = {x['i']: k for k, x in enumerate(segs)}
+    for (a, b), ps in A.align_blocks(segs, X):
+        bh = [pos[x['i']] for x in ps if re.search(r'\bbhikkhave\b', x['p'])]
+        occ = [a + m.start() for m in re.finditer('ภิกษุทั้งหลาย', X[a:b])]
+        if not bh or len(bh) != len(occ): continue
+        for k, t in zip(bh, occ):
+            n += 1
+            if k in span and span[k][0] <= t < span[k][1]: ok += 1
+            else:
+                # ห่างหนึ่งท่อน
+                ks = [kk for kk, (aa, bb) in span.items() if aa <= t < bb]
+                if ks and abs(ks[0] - k) <= 1: near += 1
+print(f'hold-out bhikkhave: exact {ok}/{n} = {ok/n*100:.1f}%  ±1 {near/n*100:.1f}%')
+# ตัวชี้วัด ๒ (ทุกข้อ ไม่กรองจำนวน): ความแม่น = "ดูกรภิกษุทั้งหลาย" ตกในช่วงของท่อนที่มี bhikkhave · ความครบ = ท่อนที่มี bhikkhave มีคำนี้ในช่วงของตน
+pp = pn = rp = rn = 0
+for sid, o in S.items():
+    segs = sum((G[I[i_]['g']][i_] for i_ in o.get('ids', [o.get('sid', sid)])), []); v = o['v']; X = TH[v][o['u']]['x']
+    for k, a, b in o['m']:
+        hasp = bool(re.search(r'\bbhikkhave\b', segs[k]['p']))
+        n_t = len(re.findall('ดูกรภิกษุทั้งหลาย', X[a:b]))
+        if n_t: pn += 1; pp += hasp
+        if hasp: rn += 1; rp += 'ภิกษุทั้งหลาย' in X[a:b]
+    seen = {k for k, a, b in o['m']}
+    rn += sum(1 for k, x in enumerate(segs) if k not in seen and re.search(r'\bbhikkhave\b', x['p']))
+print(f'precision {pp}/{pn} = {pp/pn*100:.1f}%  recall {rp}/{rn} = {rp/rn*100:.1f}%')

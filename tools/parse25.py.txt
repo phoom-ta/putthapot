@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""แยกฉบับหลวงเล่ม ๒๕ (ขุททกปาฐะ ธรรมบท อุทาน อิติวุตตกะ สุตตนิบาต) เป็นหน่วย ตามบรรทัด "จบ…"
+แล้วจับคู่กับ SC รายคัมภีร์ (ตามลำดับ + ความยาว + ชื่อ)
+ใช้: python3 -I parse25.py v25.txt out_kn els_out.json map_out.json
+"""
+import json, re, sys, os, glob
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from thai_parse import build_vocab, fix_line, pre_fix, tnum  # noqa
+from align_an import align_vol  # noqa
+from align import sim, skel_thai, skel_pali  # noqa
+
+PAGE = re.compile(r"^พระสุตตันตปิฎก เล่ม\s*([๐-๙]+).*หน้าที่\s*(\d+)\s*$")
+KHO = re.compile(r"\[([๐-๙]+)\]")
+BOUND = [(241, 'kp'), (1297, 'dhp'), (4102, 'ud'), (6444, 'iti'), (10**9, 'snp')]
+HEAD = re.compile(r"^(?:\S*วรรคที่\s*[๐-๙]+|\S*วรรค|อิติวุตตกะ|อุทาน|ธรรมบท|สุตตนิบาต|ขุททกนิกาย.*|ขอนอบน้อม.*|พระสุตตันตปิฎก|เล่ม\s*[๐-๙]+|\S*นิบาต(?:วรรคที่\s*[๐-๙]+)?|\S*นิบาตที่\s*[๐-๙]+|ปฐมภาณวาร|\S*ภาณวาร)\s*$")
+TITLE = re.compile(r"^(?:[๐-๙]+\s*\.\s*)?(\S{2,40}?(?:สูตร|ปัญหา|คาถา|กถา|กัณฑ์)(?:ที่\s*[๐-๙]+)?)\s*$")
+
+
+def main():
+    lines = open(sys.argv[1], encoding='utf-8').read().split('\n')
+    vocab = build_vocab(['\n'.join(lines)])
+    units = []
+    buf, page, pages, title = [], None, [], ''
+    skip = False
+    for ln, raw in enumerate(lines, 1):
+        s = pre_fix(raw.strip().lstrip('-').strip())
+        if not s:
+            continue
+        m = PAGE.match(s)
+        if m:
+            page = int(m.group(2))
+            continue
+        coll = next(c for b, c in BOUND if ln <= b)
+        if s.startswith('จบ'):
+            body = [x for x in buf if x.strip()]
+            if body:
+                t = title
+                if not t:
+                    mm = re.match(r"^จบ\s*(\S+?)(?:ที่\s*[๐-๙]+)?\s*ฯ?$", s)
+                    if mm and not mm.group(1).startswith('สูตร'):
+                        t = mm.group(1)
+                txt = '\n'.join(fix_line(x, vocab) for x in body)
+                units.append({'coll': coll, 'title': t, 'title2': None, 'num': '', 'page': pages[0] if pages else page,
+                              'pages': sorted(set(pages)) or [page], 'kho': [tnum(k) for k in KHO.findall(txt)], 'text': txt})
+            buf, pages, title = [], [], ''
+            continue
+        if re.match(r"^_{3,}$", s) or (HEAD.match(s) and len(s) < 60) or (re.search(r"นิบาต", s) and re.search(r"วรรค", s) and len(s) < 60 and not KHO.search(s)):
+            continue
+        if s.startswith('รวม') and not buf:
+            skip = True
+            continue
+        if skip:
+            mt0 = TITLE.match(s)
+            if mt0 and len(s) < 60:
+                title = mt0.group(1)
+                continue
+            if KHO.search(s) or re.match(r"^คาถาธรรมบท", s):
+                skip = False
+            else:
+                continue
+        mt = TITLE.match(s)
+        if mt and not buf and len(s) < 60:
+            title = mt.group(1)
+            continue
+        if not buf and re.match(r"^คาถาธรรมบท\s+\S+วรรคที่", s):
+            title = s.replace('คาถาธรรมบท', '').strip()
+            continue
+        buf.append(s)
+        if page not in pages:
+            pages.append(page)
+    outdir = sys.argv[2]
+    index = json.load(open(os.path.join(outdir, 'kn-index.json')))
+    plen = {}
+    for f in glob.glob(os.path.join(outdir, 'kn-*.json')):
+        if 'index' in f:
+            continue
+        for su in json.load(open(f)):
+            plen[su['id']] = sum(len(x['p']) for x in su['segs'] if x['s'] != 'H' and not x['i'].split(':')[1].startswith('0.'))
+    # รวมเศษหน่วยที่ไม่มีเลขข้อเลย (เกิดจากบรรทัด "จบ…" ที่ไม่ใช่ท้ายสูตร) เข้ากับหน่วยก่อนหน้า
+    merged = []
+    for u in units:
+        if merged and not u['kho'] and merged[-1]['coll'] == u['coll']:
+            p0 = merged[-1]
+            p0['text'] += '\n' + u['text']
+            p0['pages'] = sorted(set(p0['pages'] + u['pages']))
+            continue
+        merged.append(u)
+    units = merged
+    els, result = [], {}
+    for coll in ('dhp', 'ud', 'iti', 'snp'):
+        cu = [u for u in units if u['coll'] == coll]
+        pal = [s for s in index if s['g'] == coll]
+        base = len(els)
+        pairs, r, ts, ps = align_vol(cu, pal, plen)
+        tm = 0
+        for ti, pj in pairs:
+            how = 'order'
+            if len(ti) == 1 and ts[ti[0]] and max(sim(ts[ti[0]], ps[k]) for k in pj) >= 0.6:
+                how, tm = 'title', tm + 1
+            elif len(ti) > 1 or len(pj) > 1:
+                how = 'range'
+            for k in pj:
+                result[pal[k]['id']] = {'v': 25, 'u': [base + i for i in ti], 'how': how}
+        for s in pal:
+            result.setdefault(s['id'], {'v': 25, 'u': [], 'how': 'none'})
+        els.extend(cu)
+        print(f'{coll}: Thai {len(cu)} Pali {len(pal)} ratio {r:.2f} pairs {len(pairs)} title {tm}')
+    json.dump([els], open(sys.argv[3], 'w'), ensure_ascii=False)
+    json.dump(result, open(sys.argv[4], 'w'), ensure_ascii=False)
+    from collections import Counter
+    print(Counter(x['how'] for x in result.values()))
+
+
+if __name__ == '__main__':
+    main()

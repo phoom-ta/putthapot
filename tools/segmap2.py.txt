@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""Phase 3A: แผนที่ท่อนบาลี → ช่วงไทย ระดับท่อน (รุ่น 2)
+ขั้น 1: align_blocks จับ 'ข้อ' ไทย ↔ 'ย่อหน้า' บาลี
+ขั้น 2: ภายในคู่ แบ่งไทยเป็นวลี (ตัดที่ช่องว่าง/เครื่องหมาย) แล้วหาจุดตัดให้แต่ละท่อนบาลีได้วลีต่อเนื่องกัน (DP แบ่งส่วน)
+  ต้นทุน = ความยาวผิดสัดส่วน + คุณภาพจุดตัด − คำยึด (ชื่อ/ศัพท์ทับศัพท์, คำเรียก, เครื่องหมายย่อ)
+คืน [[segIndex, a, b], ...] ตำแหน่งในข้อความไทยของหน่วย · ท่อนที่ไม่มีไทยของตัวเองไม่ปรากฏในรายการ"""
+import json, sys, os, re, math
+from collections import Counter
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import spk_align as A
+from sections import names_in, skel_t, skel_r, dedup
+
+W_LEN = float(os.environ.get('SM_WLEN', '1.0'))
+W_ANC = float(os.environ.get('SM_WANC', '1.2'))
+Z_EMPTY = float(os.environ.get('SM_ZEMPTY', '1.6'))
+MAXU = 80
+W_LEX = float(os.environ.get('SM_WLEX', '0.5'))
+LEX = {}
+_lp = os.environ.get('SM_LEX')
+if _lp:
+    LEX = json.load(open(_lp))
+    if os.environ.get('SM_HOLD'):
+        LEX = {k: [w for w in v if 'ภิกษุทั้งหลาย' not in w] for k, v in LEX.items() if not k.startswith('bhikkh')}
+SENT_END = re.compile(r"[.?!ฯ]$|ฯลฯ$|\.\.\.$|…$")
+ELL_P = re.compile(r"…|\bpe\b")
+ELL_T = re.compile(r"ฯลฯ|\.\.\.|…")
+VOCRX = [(re.compile(p), re.compile(t), w) for p, t, w in A.VOC if w >= 0.5 and not (os.environ.get('SM_HOLD') and p == r'\bbhikkhave\b')]
+
+# ชุดขั้นในตอนซ้ำ: (ชุด, ขั้น, บาลี, ไทย) — ใช้ทั้งเป็นคำยึด และลงโทษเมื่อวลีไทยเป็น "ขั้นอื่นของชุดเดียวกัน"
+SERIES = [
+ ('jh', 1, r'paṭhamaṁ jhān|paṭhamajjhān', r'ปฐมฌาน'), ('jh', 2, r'dutiyaṁ jhān|dutiyajjhān', r'ทุติยฌาน'),
+ ('jh', 3, r'tatiyaṁ jhān|tatiyajjhān', r'ตติยฌาน'), ('jh', 4, r'catutthaṁ jhān|catutthajjhān', r'จตุตถฌาน'),
+ ('ar', 1, r'ākāsānañc', r'อากาสานัญจ'), ('ar', 2, r'viññāṇañc', r'วิญญาณัญจ'), ('ar', 3, r'ākiñcañña', r'อากิญจัญญ'), ('ar', 4, r'nevasaññānāsañña', r'เนวสัญญานาสัญญ'),
+ ('kh', 1, r'\brūp', r'รูป'), ('kh', 2, r'\bvedan', r'เวทนา'), ('kh', 3, r'\bsaññ', r'สัญญา'), ('kh', 4, r'\bsaṅkhār', r'สังขาร'), ('kh', 5, r'\bviññāṇ(?!añc)', r'วิญญาณ(?!ัญ)'),
+ ('ay', 1, r'\bcakkhu', r'จักษุ|จักขุ|ตา'), ('ay', 2, r'\bsot', r'โสต|หู'), ('ay', 3, r'\bghān', r'ฆาน|จมูก'), ('ay', 4, r'\bjivh', r'ชิวหา|ลิ้น'), ('ay', 5, r'\bkāy', r'กาย'), ('ay', 6, r'\bman(?:o|as|ena|asā)\b', r'มโน|ใจ'),
+ ('dh', 1, r'pathavī', r'ปฐวี|ดิน'), ('dh', 2, r'\bāpo|āpodhāt', r'อาโป|น้ำ'), ('dh', 3, r'\btejo|tejodhāt', r'เตโช|ไฟ'), ('dh', 4, r'\bvāyo|vāyodhāt', r'วาโย|ลม'),
+ ('sh', 1, r'\bsahass[oa]\b|\bsahassī', r'(?<![ก-๛])สหัสส'), ('sh', 2, r'dvisahass', r'ทวิสหัสส'), ('sh', 3, r'tisahass', r'ติสหัสส'), ('sh', 4, r'catusahass', r'จตุสหัสส'), ('sh', 5, r'pañcasahass', r'ปัญจสหัสส'), ('sh', 10, r'dasasahass', r'ทสสหัสส'), ('sh', 100, r'satasahass', r'สตสหัสส'),
+ ('ng', 1, r'\bpaṭham', r'ที่ ?[๑1]\b|ประการแรก|ปฐม'), ('ng', 2, r'\bdutiy', r'ที่ ?[๒2]\b|ทุติย'), ('ng', 3, r'\btatiy', r'ที่ ?[๓3]\b|ตติย'), ('ng', 4, r'\bcatutth', r'ที่ ?[๔4]\b|จตุตถ'), ('ng', 5, r'\bpañcam', r'ที่ ?[๕5]\b'),
+]
+SER = [(a, b, re.compile(c), re.compile(d)) for a, b, c, d in SERIES]
+W_SER = float(os.environ.get('SM_WSER', '1.5'))
+P_SER = float(os.environ.get('SM_PSER', '1.2'))
+
+def ser_items(txt, thai):
+    out = set()
+    for a, b, pr, tr in SER:
+        if (tr if thai else pr).search(txt):
+            out.add((a, b))
+    return out
+
+
+def units(Y):
+    """วลีไทย: [(a, b, ค่าจุดตัดหลังวลีนี้)]"""
+    out = []
+    Y0 = Y
+    # จุดตัดเพิ่มในที่ไม่มีช่องว่าง: ก่อน ดูกร/ข้าแต่/[ข้อ] และหลัง ฯ . ? ที่ติดอักษรไทย
+    Y = re.sub(r"(?<=[ก-๛.?ฯ])(?=ดูกร|ข้าแต่|\[[๐-๙])|(?<=[ฯ?])(?=[ก-๛])|(?<=[ก-๛]\.)(?=[ก-๛])", "\x00", Y)
+    for m in re.finditer(r"[^\s\x00]+(?:[ \t]+|\n+|\x00|$)", Y):
+        a, b = m.start(), m.end()
+        t = Y[a:b].rstrip().rstrip('\x00')
+        gap = Y[a + len(t):b]
+        if '\n' in gap:
+            q = 0.0
+        elif gap == '\x00':
+            q = 0.1
+        elif SENT_END.search(t):
+            q = 0.05
+        elif t.endswith('ว่า'):
+            q = 0.25
+        else:
+            q = 0.9
+        out.append([a, a + len(t), q])
+    # แปลงตำแหน่งกลับ (ลบ \x00 ที่แทรก)
+    if '\x00' in Y:
+        sh = [0] * (len(Y) + 1)
+        c = 0
+        for i, ch in enumerate(Y):
+            sh[i] = c
+            if ch == '\x00':
+                c += 1
+        sh[len(Y)] = c
+        out = [[a - sh[a], b - sh[b], q] for a, b, q in out]
+    # ก่อนคำเรียก (ดูกร/ข้าแต่) ตัดง่าย
+    for k in range(1, len(out)):
+        s = Y0[out[k][0]:out[k][0] + 6]
+        if s.startswith(('ดูกร', 'ข้าแต่', '[')):
+            out[k - 1][2] = min(out[k - 1][2], 0.15)
+    if out:
+        out[-1][2] = 0.0
+    return out
+
+
+def seg_tokens(x, df_ok):
+    pt = x['p'].lower()
+    tk = set()
+    for w in re.findall(r"[a-zāīūṭḍṇñṅḷṁ]{6,}", pt):
+        k_ = dedup(skel_r(w))
+        if len(k_) >= 4 and df_ok(k_):
+            tk.add(('S', k_))
+    if x.get('e'):
+        for _, sk in names_in(x['e']):
+            k_ = dedup(sk)
+            if len(k_) >= 3 and df_ok(k_):
+                tk.add(('S', k_))
+    for k, (pr, tr, w) in enumerate(VOCRX):
+        if pr.search(pt):
+            tk.add(('V', k))
+    if ELL_P.search(x['p']):
+        tk.add(('E', 0))
+    if LEX:
+        for w in re.findall(r"[a-zāīūṭḍṇñṅḷṁ]+", pt):
+            if len(w) >= 3 and w[:6] in LEX:
+                tk.add(('L', w[:6]))
+    return tk
+
+
+def unit_has(tok, ut, usk):
+    kind, v = tok
+    if kind == 'S':
+        return v in usk
+    if kind == 'V':
+        return bool(VOCRX[v][1].search(ut))
+    if kind == 'L':
+        return any(w in ut for w in LEX[v])
+    return bool(ELL_T.search(ut))
+
+
+def split_block(ps, Y):
+    U = units(Y)
+    n, m = len(U), len(ps)
+    if m == 0 or n == 0:
+        return []
+    if m == 1:
+        return [(0, len(Y), 0)]
+    PL = [max(4, len(x['p'])) for x in ps]
+    TL = [U[k][1] - U[k][0] + 1 for k in range(n)]
+    # ต้นข้อไทย "[๑๒๓]" และต้นย่อหน้าบาลี
+    KS = [1 if re.match(r"\[[๐-๙]+\]", Y[U[k][0]:U[k][0] + 8]) else 0 for k in range(n)]
+    cKS = [0]
+    for v in KS:
+        cKS.append(cKS[-1] + v)
+    PS0 = [1 if j == 0 or A._para_key(ps[j]['i']) != A._para_key(ps[j - 1]['i']) else 0 for j in range(m)]
+    PE = [bool(ELL_P.search(x['p'])) for x in ps]
+    # ย่อหน้าที่บาลีย่อ: สัดส่วนตำแหน่งไทย/บาลีเชื่อไม่ได้ ลดน้ำหนัก
+    W_POSB = float(os.environ.get('SM_WPOS', '2.0')) * (float(os.environ.get('SM_WPOSPE', '0.25')) if any(PE) else 1.0)
+    W_KB, W_KP = float(os.environ.get('SM_WKB', '0.8')), float(os.environ.get('SM_WKP', '1.5'))
+    r = sum(TL) / sum(PL)
+    # df ของคำยึดภายในย่อหน้า: ใช้เฉพาะคำที่ไม่ซ้ำหลายท่อน
+    raw = [seg_tokens(x, lambda k: True) for x in ps]
+    df = Counter(t for s in raw for t in s)
+    IDF = os.environ.get('SM_IDF', '1') == '1'
+    if IDF:
+        # น้ำหนักตามความหายาก: คำที่ปรากฏทุกท่อนของย่อหน้า (ตอนซ้ำ) ให้น้ำหนักน้อย คำที่บอกขั้น (ปฐม/ทุติย/อากาสานัญจะ) น้ำหนักมาก
+        toks = [{t: (1.0 if t[0] == 'S' else (W_LEX if t[0] == 'L' else 0.7)) / (df[t] ** float(os.environ.get('SM_IDFP', '0.7'))) for t in s} for s in raw]
+    else:
+        toks = [{t: (1.0 if t[0] == 'S' else (W_LEX if t[0] == 'L' else 0.7)) for t in s if t[0] != 'S' or df[t] <= 2} for s in raw]
+    usk = [dedup(skel_t(Y[a:b])) for a, b, _ in U]
+    ut = [Y[a:b] for a, b, _ in U]
+    # hits[j][k] = จำนวนคำยึดของท่อน j ที่พบในวลี k
+    cum = []
+    for j in range(m):
+        row = [0.0]
+        for k in range(n):
+            h = 0.0
+            for t, wt in toks[j].items():
+                if unit_has(t, ut[k], usk[k]):
+                    h += wt
+            row.append(row[-1] + h)
+        cum.append(row)
+    # ชุดขั้น
+    sp = [ser_items(x['p'].lower(), False) for x in ps]
+    su = [ser_items(t_, True) for t_ in ut]
+    good, bad = [], []
+    for j in range(m):
+        gs, bs = [0.0], [0.0]
+        own_ser = {a_ for a_, b_ in sp[j]}
+        for k in range(n):
+            g_ = sum(1 for it in su[k] if it in sp[j])
+            b_ = sum(1 for it in su[k] if it[0] in own_ser and it not in sp[j])
+            gs.append(gs[-1] + g_); bs.append(bs[-1] + b_)
+        good.append(gs); bad.append(bs)
+    cT = [0]
+    for v in TL:
+        cT.append(cT[-1] + v)
+    INF = 1e18
+    dp = [[INF] * (n + 1) for _ in range(m + 1)]
+    bk = [[0] * (n + 1) for _ in range(m + 1)]
+    dp[0][0] = 0.0
+    cP = [0]
+    for v in PL:
+        cP.append(cP[-1] + v)
+    for j in range(m):
+        exp = PL[j] * r
+        for i in range(n + 1):
+            d0 = dp[j][i]
+            if d0 >= INF:
+                continue
+            # ท่อนนี้ไม่มีไทยของตัวเอง
+            v = d0 + Z_EMPTY * (0.5 if ELL_P.search(ps[j]['p']) or PL[j] < 25 else 1.0)
+            if v < dp[j + 1][i]:
+                dp[j + 1][i], bk[j + 1][i] = v, i
+            for i2 in range(i + 1, min(n, i + (400 if PE[j] else MAXU)) + 1):
+                t = cT[i2] - cT[i]
+                lr = math.log(t / exp)
+                # ท่อนที่บาลีย่อ (…pe…) ไทยมักขยายเต็ม: ยอมให้ไทยยาวกว่ามากโดยไม่เสียคะแนน
+                if PE[j] and lr > 0:
+                    lr *= 0.15
+                c = W_LEN * abs(lr) + U[i2 - 1][2]
+                # ตำแหน่งสะสม (กันลอย)
+                c += W_POSB * abs(cT[i2] / cT[-1] - cP[j + 1] / cP[-1])
+                # ข้อไทยเริ่มตรงต้นย่อหน้าบาลี = ดี · ต้นข้อไทยตกกลางช่วงของท่อน = ไม่ดี
+                if KS[i] and PS0[j]:
+                    c -= W_KB
+                c += W_KP * (cKS[i2] - cKS[i + 1])
+                a_ = min(float(os.environ.get('SM_CAP', '4')), cum[j][i2] - cum[j][i])
+                c -= W_ANC * a_
+                c -= W_SER * min(2.0, good[j][i2] - good[j][i])
+                c += P_SER * min(3.0, bad[j][i2] - bad[j][i])
+                # คำยึดของท่อนถัดไปที่ไปตกในช่วงนี้ = ตัดช้าเกิน
+                if j + 1 < m:
+                    c += 0.6 * min(2.0, cum[j + 1][i2] - cum[j + 1][i])
+                v = d0 + c
+                if v < dp[j + 1][i2]:
+                    dp[j + 1][i2], bk[j + 1][i2] = v, i
+                if t > exp * (40 if PE[j] else 6) and t > 300:
+                    break
+    out = []
+    i = n
+    for j in range(m, 0, -1):
+        i0 = bk[j][i]
+        if i0 < i:
+            out.append((U[i0][0], U[i - 1][1], j - 1))
+        i = i0
+    out.reverse()
+    # ขยายช่วงให้ต่อเนื่อง (รวมช่องว่าง)
+    for k in range(len(out) - 1):
+        out[k] = (out[k][0], out[k + 1][0], out[k][2])
+    if out:
+        out[0] = (0, out[0][1], out[0][2])
+        out[-1] = (out[-1][0], len(Y), out[-1][2])
+    return out
+
+
+def _pst(t):
+    return {w[:6] for w in re.findall(r"[a-zāīūṭḍṇñṅḷṁ]+", t.lower()) if len(w) >= 3 and w[:6] in LEX}
+
+
+def align_blocks2(segs, X):
+    """ข้อไทย ↔ ย่อหน้าบาลี แบบ Gale–Church + ความคล้ายเชิงคำ (คำแปลจากคลังคำที่เรียนไว้) · ย้ายได้ถึง 1:10 และ 4:1"""
+    P = [x for x in segs if x['s'] != 'H' and not x['i'].split(':')[1].startswith('0.')]
+    paras = []
+    for x in P:
+        k = A._para_key(x['i'])
+        if not paras or paras[-1][0] != k:
+            paras.append([k, []])
+        paras[-1][1].append(x)
+    cuts = [0] + [m.start() + 1 for m in re.finditer(r"\n(?=\[[๐-๙]+\])", X)]
+    blocks = [(cuts[i], cuts[i + 1] if i + 1 < len(cuts) else len(X)) for i in range(len(cuts))]
+    blocks = [bk for bk in blocks if X[bk[0]:bk[1]].strip()]
+    nT, nP = len(blocks), len(paras)
+    if nT < 2 or nP < 2 or not LEX:
+        return A.align_blocks(segs, X)
+    TL = [max(1, b - a) for a, b in blocks]
+    PL = [max(1, sum(len(x['p']) for x in p[1])) for p in paras]
+    r = sum(TL) / sum(PL)
+    pstem = [set().union(*[_pst(x['p']) for x in p[1]]) for p in paras]
+    btxt = [X[a:b] for a, b in blocks]
+    pser = [set().union(*[ser_items(x['p'].lower(), False) for x in p[1]]) for p in paras]
+    bser = [ser_items(t_, True) for t_ in btxt]
+    cT = [0]
+    for v in TL:
+        cT.append(cT[-1] + v)
+    cP = [0]
+    for v in PL:
+        cP.append(cP[-1] + v)
+    W_SIM = float(os.environ.get('SM_WSIM', '3.0'))
+    memo = {}
+
+    def sim(ti0, ti1, pj0, pj1):
+        key = (ti0, ti1, pj0, pj1)
+        if key in memo:
+            return memo[key]
+        st = set().union(*pstem[pj0:pj1])
+        ss = set().union(*pser[pj0:pj1])
+        if not st and not ss:
+            memo[key] = 0.5
+            return 0.5
+        txt = ''.join(btxt[ti0:ti1])
+        h = sum(1 for p in st if any(w in txt for w in LEX[p]))
+        bt = set().union(*bser[ti0:ti1])
+        hs = len(ss & bt); xs = len({it for it in bt if it[0] in {a_ for a_, b_ in ss}} - ss)
+        memo[key] = max(0.0, (h + 2 * hs - 1.0 * xs) / (len(st) + 2 * len(ss)))
+        return memo[key]
+
+    def cost(ti0, ti1, pj0, pj1):
+        t = cT[ti1] - cT[ti0]
+        p = (cP[pj1] - cP[pj0]) * r
+        c = abs(math.log(t / p)) * 1.6
+        c += 6.0 * abs(cT[ti1] / cT[-1] - cP[pj1] / cP[-1])
+        c += W_SIM * (1 - sim(ti0, ti1, pj0, pj1))
+        q = max(ti1 - ti0, pj1 - pj0) - 1
+        c += 0.35 * min(q, 4) + 0.06 * max(0, q - 4)
+        return c
+    INF = 1e18
+    dp = [[INF] * (nP + 1) for _ in range(nT + 1)]
+    bk = [[None] * (nP + 1) for _ in range(nT + 1)]
+    dp[0][0] = 0
+    moves = [(1, k) for k in range(1, 61)] + [(k, 1) for k in range(2, 5)] + [(2, 2), (0, 1), (1, 0)]
+    for i in range(nT + 1):
+        for j in range(nP + 1):
+            if dp[i][j] >= INF:
+                continue
+            for di, dj in moves:
+                ni, nj = i + di, j + dj
+                if ni > nT or nj > nP:
+                    continue
+                c = 2.6 if (di == 0 or dj == 0) else cost(i, ni, j, nj)
+                v = dp[i][j] + c
+                if v < dp[ni][nj]:
+                    dp[ni][nj] = v
+                    bk[ni][nj] = (i, j)
+    i, j = nT, nP
+    path = []
+    while (i, j) != (0, 0):
+        pi_, pj_ = bk[i][j]
+        path.append((pi_, i, pj_, j))
+        i, j = pi_, pj_
+    path.reverse()
+    out, pend = [], []
+    for ti0, ti1, pj0, pj1 in path:
+        segs_ = [x for p in paras[pj0:pj1] for x in p[1]]
+        if ti1 == ti0:
+            pend += segs_
+            continue
+        a, b = blocks[ti0][0], blocks[ti1 - 1][1]
+        if not segs_ and out:
+            out[-1] = ((out[-1][0][0], b), out[-1][1])
+            continue
+        out.append(((a, b), pend + segs_))
+        pend = []
+    if pend and out:
+        out[-1] = (out[-1][0], out[-1][1] + pend)
+    return out
+
+
+HEAD_END = re.compile(r"[.?!ฯ]\s*$|ว่า\s*$|\.\.\.|…|ฯลฯ")
+
+
+def headings(X):
+    """หัวข้อที่ผู้แปลฉบับหลวงเติม (ไม่มีในบาลี): ชื่อเรื่องก่อนข้อแรก และบรรทัดสั้นท้ายข้อที่ไม่จบประโยค ก่อนข้อถัดไป"""
+    H = []
+    m0 = re.search(r"\[[๐-๙]+\]", X)
+    if m0 and 0 < m0.start() <= 120 and not HEAD_END.search(X[:m0.start()].strip()):
+        H.append((0, m0.start()))
+    for m in re.finditer(r"\n(?=\[[๐-๙]+\])|\n(?=\S[^\n]{0,60}\n\[[๐-๙]+\])", X):
+        e = m.start()
+        # ข้อความท้ายข้อหลังจุดจบประโยคสุดท้าย
+        seg = X[max(0, e - 120):e]
+        k = max(seg.rfind('. '), seg.rfind('ฯ'), seg.rfind('\n'), seg.rfind('?'), seg.rfind('. '))
+        tail = seg[k + 1:] if k >= 0 else ''
+        t = tail.strip()
+        if 3 <= len(t) <= 70 and not HEAD_END.search(t) and not t.startswith('['):
+            a = e - len(tail)
+            while a < e and X[a] in ' .':
+                a += 1
+            H.append((a, e))
+    # บรรทัดเดี่ยวสั้นที่ไม่จบประโยคและตามด้วยข้อใหม่ (เช่น "รูปฌาน ๔") — ไม่รวมบรรทัดคาถา
+    for m in re.finditer(r"(?m)^([^\[\n][^\n]{2,60})\n(?=\[[๐-๙]+\])", X):
+        t = m.group(1).strip()
+        if not HEAD_END.search(t) and not re.match(r"[ก-ฮ]\.\s", t):
+            H.append((m.start(1), m.end(1)))
+    import unicodedata
+    H2 = []
+    for a, b in sorted(set(H)):
+        while a < b and unicodedata.category(X[a]) == 'Mn':
+            a += 1
+        H2.append((a, b))
+    return H2
+
+
+def segmap(segs, X, with_heads=False):
+    pos = {x['i']: k for k, x in enumerate(segs)}
+    m = []
+    HS = headings(X)
+    if HS:
+        L = list(X)
+        for a, b in HS:
+            for i in range(a, b):
+                if L[i] != '\n':
+                    L[i] = ' '
+        X = ''.join(L)
+    AB = align_blocks2 if os.environ.get('SM_AB2', '1') == '1' else A.align_blocks
+    # รวมคู่ข้อ–ย่อหน้าที่ติดกันเป็นหน้าต่าง ให้ DP ระดับท่อนเลือกเองว่ารอยต่อข้อไทยตกที่ท่อนไหน (ข้อไทยอาจเริ่มกลางย่อหน้าบาลี)
+    GT, GS = int(os.environ.get('SM_GT', '2500')), int(os.environ.get('SM_GS', '50'))
+    grp = []
+    for (a, b), ps in AB(segs, X):
+        if not ps:
+            continue
+        if grp and (b - grp[-1][0][0] <= GT) and len(grp[-1][1]) + len(ps) <= GS:
+            grp[-1] = ((grp[-1][0][0], b), grp[-1][1] + ps)
+        else:
+            grp.append(((a, b), list(ps)))
+    for (a, b), ps in grp:
+        for sa, sb, j in split_block(ps, X[a:b]):
+            m.append([pos[ps[j]['i']], a + sa, a + sb])
+    if with_heads:
+        return m, HS
+    return m
+
+
+if __name__ == '__main__':
+    # ใช้: segmap2.py <data dir> <prefix> <out.json> [sutta ids…]
+    # หน่วยไทยที่ครอบหลายสูตร: ต่อท่อนบาลีของทุกสูตรในหน่วยตามลำดับ แล้วจับคู่ครั้งเดียว (บันทึก 'ids')
+    D, pre = sys.argv[1], sys.argv[2]
+    only = set(sys.argv[4:])
+    I = json.load(open(f'{D}/{pre}-index.json'))
+    TH, out, G = {}, {}, {}
+    byunit = {}
+    multi = []
+    for mt in I:
+        if not mt.get('th'):
+            continue
+        if len(mt['th'][1]) != 1:
+            multi.append(mt)
+            continue
+        byunit.setdefault((mt['th'][0], mt['th'][1][0]), []).append(mt)
+    # สูตรบาลีเดียวที่ไทยแยกเป็นหลายหน่วย (เช่น an2.11-20): ต่อข้อความไทยทุกหน่วย จับคู่ครั้งเดียว แล้วตัดคืนรายหน่วย
+    for mt in multi:
+        if only and mt['id'] not in only:
+            continue
+        v, us = mt['th']
+        TH.setdefault(v, json.load(open(f'{D}/th-v{v:02d}.json')))
+        offs, parts, o0 = [], [], 0
+        for u in us:
+            offs.append(o0); parts.append(TH[v][u]['x']); o0 += len(TH[v][u]['x']) + 1
+        X = '\n'.join(parts)
+        G.setdefault(mt['g'], {s['id']: s['segs'] for s in json.load(open(f'{D}/{pre}-{mt["g"]}.json'))})
+        mm, hs = segmap(G[mt['g']][mt['id']], X, True)
+        for j, u in enumerate(us):
+            a0, b0 = offs[j], offs[j] + len(parts[j])
+            m_ = [[k, max(a, a0) - a0, min(b, b0) - a0] for k, a, b in mm if a < b0 and b > a0 and min(b, b0) > max(a, a0)]
+            h_ = [[max(a, a0) - a0, min(b, b0) - a0] for a, b in hs if a < b0 and b > a0]
+            if m_:
+                out[f"{mt['id']}#{j}"] = {'v': v, 'u': u, 'm': m_, 'h': h_, 'sid': mt['id'], 'part': True}
+    for (v, u), mts in byunit.items():
+        if only and not any(mt['id'] in only for mt in mts):
+            continue
+        TH.setdefault(v, json.load(open(f'{D}/th-v{v:02d}.json')))
+        X = TH[v][u]['x']
+        segs = []
+        for mt in mts:
+            G.setdefault(mt['g'], {s['id']: s['segs'] for s in json.load(open(f'{D}/{pre}-{mt["g"]}.json'))})
+            segs += G[mt['g']][mt['id']]
+        mm, hs = segmap(segs, X, True)
+        o = {'v': v, 'u': u, 'm': mm, 'h': hs}
+        if len(mts) > 1:
+            o['ids'] = [mt['id'] for mt in mts]
+        out[mts[0]['id']] = o
+    json.dump(out, open(sys.argv[3], 'w'), ensure_ascii=False, separators=(',', ':'))
+    print(len(out), 'units')

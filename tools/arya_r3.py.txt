@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""ห้องควบคุม: เตรียม short note อริยบุคคลฉบับ ๓ ขึ้นหน้า — ภาพ art ทั้งหมดสร้างใหม่จาก arya_art/arya_art2 (ไม่ใช้ svg ที่ฝังในเอกสาร)
+ไม่แก้เนื้อเรื่องของห้องสนทนา เว้นคืนรูป f-nail และ f-water ที่หายจากเอกสารฉบับ ๓"""
+import json, sys
+sys.path.insert(0, 'build'); import arya_art as A1, arya_art2 as A2, pcs_art as PA
+N = json.load(open('ari6/note_v3.json'))
+S = {s['id']: s for s in N['sections']}
+FIG = {f['id']: (s['id'], f) for s in N['sections'] for f in s['figures']}
+OLD = json.load(open('ari5/note_v2c.json'))
+OLDF = {f['id']: f for s in OLD['sections'] for f in s['figures']}
+R = lambda a, b=None, **k: {'seg': a, **({'to': b} if b else {}), **k}
+I = lambda label, text, ref, lv='A', **k: {'label': label, 'text': text, 'ref': ref, 'lv': lv, **k}
+ids = {x.get('id') for s in N['sections'] for p in s['story'] for x in p}
+
+def put(sec, fig, before=None):
+    L = S[sec]['figures']; L[:] = [f for f in L if f['id'] != fig['id']]
+    if before and any(f['id'] == before for f in L): L.insert([f['id'] for f in L].index(before), fig)
+    else: L.append(fig)
+
+# --- ภาพเดิมที่สร้างใหม่ (svg สด) ---
+for fid, fn in (('f-sun', A1.sun), ('f-pot', PA.pot), ('f-sara', A1.sara), ('f-out', A1.fireout)):
+    if fid in FIG: FIG[fid][1]['data']['svg'] = fn()
+# คืน f-nail ไปส่วน s-why (ประโยค l-ask l-ans l-nail ย้ายมาอยู่ที่นี่)
+nail = OLDF['f-nail']; nail['data']['svg'] = A1.nail(); assert {'l-ask', 'l-nail'} <= ids
+put('s-why', nail)
+# f-cattle: กดโคแต่ละกลุ่มไปขั้นนั้น
+GO = {'โคพ่อฝูง': 's-arahant', 'โคมีกำลัง โคที่ฝึกแล้ว': 's-anaga', 'โคหนุ่ม โคสาว': 's-saka', 'ลูกโคกำลังน้อย': 's-sota', 'ลูกโคเพิ่งเกิด': 's-anusari'}
+cat = FIG['f-cattle'][1]
+cat['data']['svg'] = A2.add_links(A1.cattle(), [(640, 60, 130, 150, 's-arahant', 'อรหันต์'), (450, 86, 170, 92, 's-anaga', 'อนาคามี'),
+    (330, 136, 160, 92, 's-saka', 'สกทาคามี'), (215, 188, 150, 90, 's-sota', 'โสดาบัน'), (90, 240, 230, 80, 's-anusari', 'สองอนุสารี')])
+for it in cat['data']['items']: it['go'] = GO.get(it['label'])
+# f-water คืนมาที่ s-ruler + กดจำพวก ๔–๗
+wat = OLDF['f-water']; assert 'c-seven' in ids
+wat['told_in'] = ['c-seven', 'r-water']
+xs = [52, 146, 240, 334, 428, 522, 728]; GW = ['s-sota', 's-saka', 's-anaga', 's-arahant']
+wat['data']['svg'] = A2.add_links(A1.water7(), [(xs[3 + k] - 46, 14, 92, 290, GW[k], GW[k]) for k in range(4)])
+for k, it in enumerate(wat['data']['items']):
+    if k >= 3: it['go'] = GW[k - 3]
+wat['how_to_read'] = wat['how_to_read'] + ' · กดจำพวก ๔–๗ เพื่อไปอ่านขั้นนั้น'
+# f-fetters: วาดเป็นอินโฟกราฟิก (เก็บข้อมูลเดิมไว้ใน data)
+ff = FIG['f-fetters'][1]; d = ff['data']
+d['svg'] = A2.fetters(d, None); ff['shape'] = 'art'
+d['items'] = [I(st['stage'], ('ละข้อ ' + ', '.join(str(n).translate(str.maketrans('0123456789','๐๑๒๓๔๕๖๗๘๙')) for n in st['cut']) if st.get('cut') else '') + (f" · {st['extra']}" if st.get('extra') else '') + (f" · {st['note']}" if st.get('note') else ''), st['ref'], st.get('lv', 'A'), go=st['section']) for st in d['stages']]
+d['items'].insert(0, I('สังโยชน์ ๑๐', 'เบื้องต่ำ ๕ · เบื้องบน ๕ (ชื่อตามข้อ ๑–๑๐ ในภาพ)', d['fetters_ref']))
+# f-ladder ไปเป็นตารางอ้างอิงท้ายส่วน
+lad = FIG['f-ladder'][1]; lad['told_in'] = ['r-mn34'] + [x for x in lad['told_in'] if x != 'r-mn34']
+S['s-ruler']['figures'] = [f for k in ('f-fetters', 'f-water', 'f-cattle', 'f-ladder') for f in S['s-ruler']['figures'] + [wat] if f['id'] == k][:4]
+# --- ภาพใหม่ตามที่ห้องขอ ---
+put('s-why', {'id': 'f-why-art', 'shape': 'art', 'intent': 'สี่ภาพอุปมาของส่วนนำ: ทุกข์ยาวนาน · โอกาสหายาก · คุ้มแม้แลกหนัก · ผลเกินสมบัติ',
+  'how_to_read': 'อ่านซ้ายไปขวาตามลูกศร แต่ละช่องคือหนึ่งสูตร ข้อความด้านข้างคือที่ตรัส', 'start': 'sn15.3',
+  'told_in': ['w-tear3', 'w-turtle', 'w-turtle3', 'w-spear', 'w-king', 'w-king2'],
+  'data': {'svg': A2.why4(), 'items': [I('น้ำตา', 'น้ำตาที่หลั่งไหลตลอดกาลนานนี้แหละมากกว่า น้ำในมหาสมุทรทั้งสี่ไม่มากเท่า', [R('sn15.3:2.1', 'sn15.3:2.4'), R('sn15.3:2.12', 'sn15.3:2.15', elided=True, th='ข้อ ๔๒๖', note='บาลีย่อ …pe… ที่ท่อน 2.5–2.11, 2.14 ไทยเขียนเต็ม')]),
+     I('เต่าตาบอด', 'เต่าตาบอดโผล่ร้อยปีครั้งหนึ่ง ยังสอดคอเข้าแอกรูเดียวได้เร็วกว่าคนพาลที่ตกวินิบาตจะได้ความเป็นมนุษย์', [R('sn56.47:1.1', 'sn56.47:1.3'), R('sn56.47:2.1')]),
+     I('หอกสามร้อย', 'ถูกแทงด้วยหอกวันละสามร้อยเล่มตลอดร้อยปี แลกกับการตรัสรู้อริยสัจ ๔ กุลบุตรผู้เห็นประโยชน์ควรรับ', [R('sn56.35:1.1', 'sn56.35:2.7')]),
+     I('ทวีปทั้งสี่', 'การได้ทวีปทั้งสี่ไม่ถึงเสี้ยวที่สิบหกของการได้ธรรม ๔ ของอริยสาวกผู้นุ่งห่มผ้าเก่า', [R('sn55.1:1.3', 'sn55.1:1.4'), R('sn55.1:2.10')], mark='key')]}}, before='f-nail')
+put('s-line', {'id': 'f-dog', 'shape': 'art', 'intent': 'ภาพอุปมาใน SN 22.99: สุนัขที่ถูกล่ามกับหลักวิ่งวนรอบหลัก ปุถุชนก็วนรอบขันธ์ที่เห็นว่าเป็นตน',
+  'how_to_read': 'ซ้ายคือปุถุชนที่เปรียบด้วยสุนัขล่ามหลัก ขวาคืออริยสาวกที่ไม่วน', 'start': 'sn22.99', 'told_in': ['l-dog', 'l-dog2'],
+  'data': {'svg': A2.dog(), 'items': [I('ปุถุชน', 'เห็นรูป เวทนา สัญญา สังขาร วิญญาณเป็นตน วนอยู่รอบขันธ์เหมือนสุนัขล่ามหลัก ไม่พ้นทุกข์', [R('sn22.99:2.1', 'sn22.99:2.10', elided=True, th='ข้อ ๒๕๖–๒๕๗', note='บาลีย่อ …pe… ในช่วงนี้ ข้อความเต็มอยู่ท่อนก่อนหน้าหรือสูตรคู่ขนาน')]),
+     I('อริยสาวก', 'ไม่เห็นขันธ์เป็นตน ไม่วนรอบขันธ์ จึงพ้นจากทุกข์', [R('sn22.99:3.1', 'sn22.99:3.9', elided=True, th='ข้อ ๒๕๖–๒๕๗', note='บาลีย่อ …pe… ในช่วงนี้ ข้อความเต็มอยู่ท่อนก่อนหน้าหรือสูตรคู่ขนาน')], mark='key')]}}, before='f-same')
+put('s-line', {'id': 'f-arrows', 'shape': 'art', 'intent': 'ภาพอุปมาใน SN 36.6: ปุถุชนถูกลูกศรสองดอก อริยสาวกถูกดอกเดียว',
+  'how_to_read': 'ซ้ายคือปุถุชน ขวาคืออริยสาวก ดอกที่ ๑ คือเวทนาทางกาย ดอกที่ ๒ คือเวทนาทางใจ', 'start': 'sn36.6', 'told_in': ['l-arrow'],
+  'data': {'svg': PA.arrows(), 'items': [I('ปุถุชน', 'ถูกทุกขเวทนากระทบ เศร้าโศก ร่ำไร เสวยเวทนาสองอย่าง ทางกายและทางใจ', [R('sn36.6:1.5', 'sn36.6:1.11')]),
+     I('อริยสาวก', 'เสวยเวทนาทางกายอย่างเดียว ไม่เสวยทางใจ', [R('sn36.6:3.5', 'sn36.6:3.6')], mark='key')]}}, before='f-same')
+assert 's-coal' in ids
+put('s-sota', {'id': 'f-coal', 'shape': 'art', 'intent': 'ภาพอุปมาใน MN 48: เด็กอ่อนที่เผลอแตะถ่านไฟแล้วรีบชักกลับ กับผู้ถึงพร้อมด้วยทิฏฐิที่ต้องอาบัติแล้วรีบแสดง',
+  'how_to_read': 'ซ้ายคือภาพที่ตรัสเปรียบ ขวาคือสิ่งที่ตรัสเทียบ อ่านจากบนลงล่าง', 'start': 'mn48', 'told_in': ['s-coal'],
+  'emphasis': 'ตัวบทไม่ได้ตรัสว่าไม่ต้องอาบัติเลย แต่ตรัสว่ารีบแสดงและสำรวมต่อไป',
+  'data': {'svg': A2.coal(), 'items': [I('ตรัส', 'ผู้ถึงพร้อมด้วยทิฏฐิ แม้ต้องอาบัติชนิดที่ออกได้ ก็รีบแสดง เปิดเผย ทำให้ตื้นแก่ศาสดาหรือเพื่อนพรหมจารีผู้รู้ แล้วสำรวมต่อไป เหมือนเด็กอ่อนนอนหงายที่มือหรือเท้าแตะถ่านไฟแล้วรีบชักกลับ', [R('mn48:11.4', 'mn48:11.8')], mark='key')]}})
+put('s-anaga', {'id': 'f-sparks', 'shape': 'art', 'intent': 'ภาพอุปมาใน AN 7.55: สะเก็ดจากกระทะเหล็กที่ร้อนทั้งวัน ๗ แบบ คู่กับชื่ออนาคามีห้าชื่อ',
+  'how_to_read': 'อ่านจากซ้ายไปขวา หมายเลข ๑–๗ ตรงกับลำดับที่ตรัส ซ้ายสุดดับเร็วที่สุด ขวาสุดลามไปไกลที่สุดก่อนดับ ใต้หมายเลขคือชื่อที่ตรัสคู่',
+  'start': 'an7.55', 'told_in': ['g-pg-antara', 'g-pg-upa', 'g-pg-sank', 'g-pg-uddha'],
+  'emphasis': 'ทุกแบบดับในที่สุด ต่างกันที่ดับเร็วหรือช้า และต้องไปไกลเท่าใดก่อนดับ (ตัวบทให้แต่ภาพ ไม่นิยามชื่อ)',
+  'data': {'svg': A2.sparks(), 'items': [I('๑–๓ อันตราปรินิพพายี', 'สะเก็ดเกิดแล้วดับ · ลอยขึ้นแล้วดับ · ลอยขึ้นยังไม่ทันถึงพื้นก็ดับ', [R('an7.55:2.5', 'an7.55:2.6'), R('an7.55:3.5', 'an7.55:3.6'), R('an7.55:4.3', 'an7.55:4.4')]),
+     I('๔ อุปหัจจปรินิพพายี', 'ลอยขึ้นแล้วดับเมื่อกระทบพื้น', [R('an7.55:5.3', 'an7.55:5.4')]),
+     I('๕ อสังขารปรินิพพายี', 'ตกบนกองหญ้าหรือกองไม้เล็ก เผาหมดแล้วดับเพราะไม่มีเชื้อ', [R('an7.55:6.3', 'an7.55:6.5')]),
+     I('๖ สสังขารปรินิพพายี', 'ตกบนกองที่ใหญ่ เผาหมดแล้วดับ', [R('an7.55:7.3', 'an7.55:7.5')]),
+     I('๗ อุทธังโสโตอกนิฏฐคามี', 'ตกบนกองใหญ่ ลามเผากอไม้ ป่าไม้ จนถึงที่ไม่มีเชื้อแล้วดับ', [R('an7.55:8.5', 'an7.55:8.7')])]}}, before='f-purisagati')
+N['icon'] = 'ladder'; N['color'] = 'g4'
+N['control'] = {'by': 'ห้องควบคุม', 'date': '2026-12-09', 'v3': {'restored': ['f-nail', 'f-water'], 'new_art': ['f-why-art', 'f-dog', 'f-arrows', 'f-coal', 'f-sparks', 'f-fetters (วาดจากข้อมูล)'], 'links': ['f-cattle', 'f-water', 'f-fetters', 'f-ladder row_links', 'f-mn70 cell_links']}}
+json.dump(N, open('ari6/note_v3c.json', 'w'), ensure_ascii=False, indent=1)
+print('ok', sum(len(s['figures']) for s in N['sections']), [f['id'] for f in S['s-ruler']['figures']])

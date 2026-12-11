@@ -1,0 +1,14 @@
+import json,sys
+D='site/data'; sid,a0,b0=sys.argv[1],sys.argv[2],sys.argv[3]; n=int(sys.argv[4]) if len(sys.argv)>4 else 30
+for v in range(9,26):
+    try: th=json.load(open(f'{D}/th-v{v:02d}.json')); sp=json.load(open(f'{D}/spk-v{v:02d}.json'))
+    except FileNotFoundError: continue
+    for k,u in enumerate(th):
+        if sid in u['sc']:
+            X=u['x']; i=X.find(a0); j=X.find(b0,i+1) if b0!='-' else len(X)
+            c=0
+            for a,b,l in sp.get(str(k),[]):
+                if b>i and a<j:
+                    t=X[max(a,i):min(b,j)].strip().replace('\n','⏎')
+                    if t: print(l,t[:100]); c+=1
+                    if c>=n: break

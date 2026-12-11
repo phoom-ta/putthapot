@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""แก้สระบน/ล่าง (+วรรณยุกต์) ที่เคลื่อนไปอยู่หลังสระหน้า เช่น ผเู้ จริญ→ผู้เจริญ, ทเี่ ป็น→ที่เป็น, วเิ วก→วิเวก
+(ลำดับ "สระหน้า + สระบน/ล่าง" ผิดหลักการเขียนไทยเสมอ) ลบช่องว่างที่ PDF แทรกตามมา และปรับ sec.c
+ใช้: python3 -I thai_leadfix.py <data dir>
+"""
+import json, re, sys, glob, os
+R = re.compile(r"([ก-ฮ])([เแโใไ])([ัิีึืุู])([่้๊๋]?)( ?)")
+data = sys.argv[1]
+shifts = {}
+n = 0
+for f in sorted(glob.glob(os.path.join(data, 'th-v*.json'))):
+    v = int(re.search(r"v(\d+)", f).group(1))
+    T = json.load(open(f))
+    for ui, u in enumerate(T):
+        out, rem, last, removed = [], 0, 0, []
+        x = u['x']
+        for m in R.finditer(x):
+            out.append(x[last:m.start()])
+            out.append(m.group(1) + m.group(3) + m.group(4) + m.group(2))
+            if m.group(5):
+                removed.append(m.end() - 1 - rem)  # ตำแหน่งในพิกัดสตริงขณะลบ
+                rem += 1
+            last = m.end()
+            n += 1
+        out.append(x[last:])
+        u['x'] = ''.join(out)
+        if removed:
+            shifts[(v, ui)] = removed
+    json.dump(T, open(f, 'w'), ensure_ascii=False, separators=(',', ':'))
+for f in glob.glob(os.path.join(data, '*-index.json')):
+    I = json.load(open(f))
+    for m in I:
+        if m.get('sec') and m.get('th'):
+            key = (m['th'][0], m['th'][1][0])
+            for sc in m['sec']:
+                for d in shifts.get(key, []):
+                    if d < sc['c']:
+                        sc['c'] -= 1
+    json.dump(I, open(f, 'w'), ensure_ascii=False, separators=(',', ':'))
+print('fixed', n)

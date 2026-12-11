@@ -1,0 +1,36 @@
+"""IBM Model 1 (ไทย|บาลี) จากแผนที่ระดับท่อน: lexm1.py segmap.json out.json"""
+import json, sys, re
+from collections import defaultdict, Counter
+sys.path.insert(0, 'build')
+import thtok
+D = 'site/data'
+S = json.load(open(sys.argv[1]))
+I = {m['id']: m for m in json.load(open(f'{D}/mn-index.json'))}
+def pst(t): return sorted({w[:6] for w in re.findall(r"[a-zāīūṭḍṇñṅḷṁ]+", t.lower()) if len(w) >= 3})
+TH, G, pairs = {}, {}, []
+for sid, o in S.items():
+    g = I[sid]['g']; G.setdefault(g, {s['id']: s['segs'] for s in json.load(open(f'{D}/mn-{g}.json'))})
+    segs = G[g][sid]; v = o['v']; TH.setdefault(v, json.load(open(f'{D}/th-v{v:02d}.json'))); X = TH[v][o['u']]['x']
+    for k, a, b in o['m']:
+        P = pst(segs[k]['p']); T = thtok.tok(X[a:b])
+        if P and T and len(T) < 150: pairs.append((['∅'] + P, T))
+tf = Counter(t for _, T in pairs for t in set(T)); N = len(pairs)
+t = defaultdict(lambda: 1.0)
+for it in range(6):
+    cnt = defaultdict(float); tot = defaultdict(float)
+    for P, T in pairs:
+        for w in T:
+            z = sum(t[(w, p)] for p in P)
+            for p in P:
+                c = t[(w, p)] / z; cnt[(w, p)] += c; tot[p] += c
+    t = defaultdict(float, {k: v / tot[k[1]] for k, v in cnt.items()})
+pf = Counter(p for P, _ in pairs for p in set(P))
+lex = {}
+for (w, p), v in t.items():
+    if p == '∅' or v < 0.12 or pf[p] < 4 or tf[w] > N * 0.15: continue
+    lex.setdefault(p, []).append((round(v, 3), w))
+for p in lex: lex[p] = [w for v, w in sorted(lex[p], reverse=True)[:4]]
+json.dump(lex, open(sys.argv[2], 'w'), ensure_ascii=False)
+print('pairs', N, 'lex', len(lex))
+for k in ['bhikkh', 'passat', 'cittaṁ', 'rūpaṁ', 'kāyena', 'pajānā', 'samaṇo', 'sīlava', 'dānaṁ', 'vadāmi', 'pathav', 'sukhaṁ', 'gacchat']:
+    print(k, lex.get(k))

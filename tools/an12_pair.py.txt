@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""จับคู่ฉบับหลวงอังคุตตร เอกนิบาต–ทุกนิบาต (เล่ม ๒๐) ใหม่ระดับ "สูตรย่อย"
+บาลี SC รวมสูตรสั้นเป็นช่วง (an1.1-10, an2.21-31 …) แต่ฉบับหลวงแยกเป็นข้อละหน่วย การจับคู่เดิมตัดขอบช่วงคลาด
+ขั้นตอน: (1) แตกช่วงบาลีเป็นสูตรย่อยตามรหัสท่อน (an2.33:1.1 → an2.33)
+         (2) จับคู่หน่วยไทยตามลำดับกับสูตรย่อยด้วย DP: คะแนน = ความคล้ายเนื้อหา (คลังคำบาลี→ไทย, คำทับศัพท์) + ความยาว
+             อนุญาต ไทย 1 : บาลี k (k ≤ 12) และ ไทย k : บาลี 1 (k ≤ 3)
+         (3) หน่วยไทยแต่ละหน่วยไปอยู่กับช่วงบาลีที่มีสูตรย่อยที่จับได้ (ถ้าคร่อมสองช่วง ใส่ทั้งสองช่วง)
+ใช้: python3 -I an12_pair.py <data dir> <lex.json> <out.json>
+"""
+import json, re, sys, math, collections
+D, LEXP, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
+LEX = json.load(open(LEXP))
+I = json.load(open(f'{D}/an-index.json'))
+TH = json.load(open(f'{D}/th-v20.json'))
+GR = [m for m in I if m['g'] in ('an1', 'an2')]
+subs = []  # [rangeId, subId, palitext]
+for g in ('an1', 'an2'):
+    for su in json.load(open(f'{D}/an-{g}.json')):
+        od = collections.OrderedDict()
+        for s in su['segs']:
+            if s['s'] == 'H' or ':0.' in s['i']:
+                continue
+            od.setdefault(s['i'].split(':')[0], []).append(s['p'])
+        for k, v in od.items():
+            subs.append((su['id'], k, ' '.join(v)))
+units = sorted({u for m in GR for u in m['th'][1]})
+# ขยายขอบเผื่อหน่วยที่เดิมตกไปช่วงอื่น (ต้นเล่ม/ต้นติกนิบาต)
+units = [u for u in range(units[0], units[-1] + 1) if TH[u]['x'].strip()]  # ช่วงหน่วยเดิมของเอก–ทุกนิบาต (ขอบตรวจแล้ว: an3.1 = หน่วย 439)
+TX = {u: TH[u]['x'] for u in units}
+TRANS = re.compile(r"[a-zāīūṁṅñṭḍḷ]+")
+
+
+def ptoks(p):
+    return [w for w in TRANS.findall(p.lower()) if len(w) >= 3]
+
+
+df = collections.Counter()
+PW = []
+for _, _, p in subs:
+    ws = set()
+    for w in ptoks(p):
+        for t in LEX.get(w[:6], []):
+            if len(t) >= 2 and t not in ('ภิกษุทั้งหลาย', 'ดูกรภิกษุทั้งหลาย'):
+                ws.add(t)
+    PW.append(ws)
+    df.update(ws)
+NS = len(subs)
+idf = {t: math.log(NS / (1 + c)) for t, c in df.items()}
+plen = [len(p) for _, _, p in subs]
+tlen = {u: len(TX[u]) for u in units}
+r = sum(tlen.values()) / sum(plen)
+
+
+VOC = set(df)
+PRES = [{t for t in VOC if t in TX[u]} for u in units]
+
+
+def sim(pi0, pi1, u0, u1):
+    ws = set().union(*PW[pi0:pi1])
+    if not ws:
+        return 0.0
+    pr = set().union(*PRES[u0:u1])
+    tot = sum(idf[t] for t in ws)
+    hit = sum(idf[t] for t in ws & pr)
+    return hit / tot if tot else 0.0
+
+
+def score(pi0, pi1, u0, u1):
+    lp = sum(plen[pi0:pi1]); lt = sum(tlen[u] for u in units[u0:u1])
+    L = abs(math.log(max(lt, 20) / (r * max(lp, 20))))
+    return 2.0 * sim(pi0, pi1, u0, u1) - 0.8 * L - 0.15 * ((pi1 - pi0) - 1) - 0.3 * ((u1 - u0) - 1)
+
+
+NP, NU = len(subs), len(units)
+NEG = -1e18
+best = [[NEG] * (NU + 1) for _ in range(NP + 1)]
+back = [[None] * (NU + 1) for _ in range(NP + 1)]
+best[0][0] = 0.0
+BAND = 70
+for i in range(NP + 1):
+    jc = int(i * NU / NP)
+    for j in range(max(0, jc - BAND), min(NU, jc + BAND) + 1):
+        b = best[i][j]
+        if b == NEG:
+            continue
+        # ข้ามได้ (หน่วยหรือสูตรที่ไม่มีคู่) ด้วยค่าปรับ
+        if i < NP and b - 1.2 > best[i + 1][j]:
+            best[i + 1][j] = b - 1.2; back[i + 1][j] = (i, j, 'skipP')
+        if j < NU and b - 1.2 > best[i][j + 1]:
+            best[i][j + 1] = b - 1.2; back[i][j + 1] = (i, j, 'skipT')
+        for k in range(1, 13):
+            if i + k > NP: break
+            for q in range(1, 4 if k == 1 else 2):
+                if j + q > NU: break
+                v = b + score(i, i + k, j, j + q)
+                if v > best[i + k][j + q]:
+                    best[i + k][j + q] = v; back[i + k][j + q] = (i, j, 'm')
+pairs = []
+i, j = NP, NU
+while (i, j) != (0, 0):
+    pi, pj, t = back[i][j]
+    if t == 'm':
+        pairs.append((list(range(pi, i)), units[pj:j]))
+    i, j = pi, pj
+pairs.reverse()
+rng = collections.defaultdict(set); subof = {}
+for ps, us in pairs:
+    for p in ps:
+        rng[subs[p][0]].update(us)
+        subof[subs[p][1]] = us
+json.dump({'pairs': [[[subs[p][1] for p in ps], us] for ps, us in pairs], 'ranges': {k: sorted(v) for k, v in rng.items()}}, open(OUT, 'w'), ensure_ascii=False)
+low = [(subs[ps[0]][1], us, round(sim(ps[0], ps[-1] + 1, units.index(us[0]), units.index(us[-1]) + 1), 2)) for ps, us in pairs]
+print('subs', NP, 'units', NU, 'pairs', len(pairs), 'r', round(r, 2))
+print('low-sim pairs:', [x for x in low if x[2] < 0.25][:40])

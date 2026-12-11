@@ -1,0 +1,26 @@
+"""ชุดทดสอบถอยหลัง: python3 build/regress.py <segmap.json>  — ต้องผ่านทุกข้อก่อนเผยแพร่ + gold_check"""
+import json,sys,collections
+R=json.load(open('build/regress.json')); D='site/data'
+TH={}; SP={}; U={}
+for v in (9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25):
+    th=json.load(open(f'{D}/th-v{v:02d}.json')); sp=json.load(open(f'{D}/spk-v{v:02d}.json'))
+    for k,u in enumerate(th):
+        for s in u['sc']: U[s]=(v,k,u['x'],sp.get(str(k),[]))
+bad=0
+for c in R['spk']:
+    v,k,X,S=U[c['sutta']]; i=X.find(c['text']); hits=0
+    while i>=0:
+        cnt=collections.Counter()
+        for a,b,l in S:
+            for q in range(max(a,i),min(b,i+len(c['text']))):
+                if X[q].strip(): cnt[l]+=1
+        got=cnt.most_common(1)[0][0] if cnt else None; hits+=1
+        if got!=c['want']: bad+=1; print('FAIL spk',c['sutta'],repr(c['text']),'want',c['want'],'got',dict(cnt),'|',c['src'])
+        i=X.find(c['text'],i+1)
+    if not hits: bad+=1; print('MISSING',c['sutta'],c['text'])
+if len(sys.argv)>1:
+    S=json.load(open(sys.argv[1]))
+    for c in R['seg']:
+        segs=json.load(open(f"{D}/mn-{c['sutta']}.json"))[0]['segs']; ix=[x['i'] for x in segs].index(c['k']); m={segs[k]['i']:a for k,a,b in S[c['sutta']]['m']}; X=U[c['sutta']][2]; i=X.find(c['text'])
+        if abs(m.get(c['k'],-999)-i)>c['tol']: bad+=1; print('FAIL seg',c['k'],m.get(c['k']),'want',i,'|',c['src'])
+print('regress', 'OK' if not bad else f'{bad} FAIL', f"({len(R['spk'])} spk + {len(R['seg'])} seg)")

@@ -1,0 +1,26 @@
+"""จัดย่อหน้าของส่วนใน short note ใหม่: หัวข้อย่อย + ย่อหน้าสั้น + ขีดเน้น (mark key)
+layout = [(หัวข้อ, [[id, id], [id]]), ...]  ประโยคที่ไม่มี id (เช่นคำถามของผู้ทูล) ติดไปกับประโยคที่มี id ถัดไป"""
+def fmt(sec, layout, keys=()):
+    flat = [x for p in sec['story'] for x in p if not x.get('h')]
+    byid, pend, used = {}, [], set()
+    for x in flat:
+        if x.get('id'):
+            byid[x['id']] = pend + [x]; pend = []
+        else: pend.append(x)
+    if pend: raise SystemExit(f"{sec['id']}: ประโยคท้ายไม่มี id")
+    story = []
+    for head, paras in layout:
+        first = True
+        for para in paras:
+            p = [{'h': head}] if first and head else []
+            first = False
+            for i in para:
+                if i not in byid: raise SystemExit(f"{sec['id']}: ไม่มี id {i}")
+                if i in used: raise SystemExit(f"{sec['id']}: id ซ้ำ {i}")
+                used.add(i); p += byid[i]
+            story.append(p)
+    miss = set(byid) - used
+    if miss: raise SystemExit(f"{sec['id']}: ไม่ได้จัด {sorted(miss)}")
+    for x in flat:
+        if x.get('id') in keys and not x.get('mark'): x['mark'] = 'key'
+    sec['story'] = story

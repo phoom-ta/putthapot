@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""ฉบับ ๓ รอบ ๑ ข: หัวข้อย่อย ย่อหน้าสั้น ขีดเน้น ในส่วน s-intro และ s-avijja  ใช้: pcs_v3_fmt1.py <in> <out>"""
+import json, sys
+sys.path.insert(0, 'build'); from sfmt import fmt
+N = json.load(open(sys.argv[1])); S = {s['id']: s for s in N['sections']}
+fmt(S['s-intro'], [
+  ('ธรรมที่ลึก เห็นยาก', [['i-deep', 'i-deep2'], ['i-dn15']]),
+  ('สิ่งที่ทรงค้นพบเองด้วยโยนิโสมนสิการ', [['i-found', 'i-found2']]),
+  ('ทางสายกลางระหว่าง "มี" กับ "ไม่มี"', [['i-mid', 'i-mid2'], ['i-midwarn'], ['i-whose']]),
+  ('ธาตุที่ดำรงอยู่: อิทัปปัจจยตา (SN 12.20)', [['i-pair'], ['i-dhatu', 'i-tathata'], ['i-avijja-too'], ['i-noself']]),
+  ('หลักสี่ท่อน และเครื่องวัดบัณฑิต อริยสาวก', [['i-4'], ['i-pandit', 'i-ariya'], ['i-mn79'], ['i-order']]),
+  ('สิ่งที่ตัวบทไม่ได้ตรัส', [['i-link'], ['i-core']]),
+], keys={'i-dn15', 'i-found2', 'i-mid2', 'i-dhatu', 'i-tathata', 'i-ariya', 'i-4'})
+fmt(S['s-avijja'], [
+  ('อวิชชาคือความไม่รู้อะไร', [['p-avijja'], ['p-av56'], ['p-av22'], ['p-av-two']]),
+  ('อวิชชามีอาหาร ไม่ใช่ต้นเหตุลอยๆ', [['p-food0'], ['p-food'], ['p-food2'], ['p-food-note']]),
+  ('อวิชชาเป็นหัวหน้าของอกุศลธรรม', [['p-lead']]),
+  ('สังขาร: ตัวบทใช้คำนี้อย่างน้อยสามชุด', [['p-sankhara'], ['p-mn44', 'p-mn44ok'], ['p-mn118'], ['p-cetana6'], ['p-sankhata'], ['p-3abhi'], ['p-3sets']]),
+  ('ทำไมอวิชชาจึงเป็นปัจจัยแก่สังขาร', [['p-why51'], ['p-why51b'], ['p-why56', 'p-why56b'], ['p-why25'], ['p-why25b'], ['p-kamma'], ['p-mn57']]),
+  ('สิ่งที่ตัวบทไม่ได้ประสาน', [['p-which'], ['p-arahant']]),
+], keys={'p-avijja', 'p-av22', 'p-food', 'p-sankhara', 'p-3sets', 'p-why51', 'p-why51b', 'p-why56', 'p-why25b', 'p-kamma', 'p-mn57'})
+json.dump(N, open(sys.argv[2], 'w'), ensure_ascii=False, indent=1)
+print('ok')

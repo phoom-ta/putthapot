@@ -1,0 +1,20 @@
+"""กฎ S3: ท่อนที่ติดป้ายเป็นบุคคล X แต่ในข้อความระดับบนเรียก X ด้วยคำเรียก (", sāriputta,") — คนไม่เรียกชื่อตัวเอง"""
+import json,glob,re,sys,unicodedata,collections,os
+OK=set(open('build/suspect_ok.txt').read().split()) if os.path.exists('build/suspect_ok.txt') else set()
+fold=lambda s:''.join(c for c in unicodedata.normalize('NFD',s) if not unicodedata.combining(c)).lower()
+res=collections.defaultdict(list)
+for nk in [a for a in sys.argv[1:] if not a.startswith('--')]:
+    for f in sorted(glob.glob(f'site/data/{nk}-*.json')):
+        if f.endswith('index.json'): continue
+        for su in json.load(open(f)):
+            for s in su['segs']:
+                l=s['s']
+                if l in ('B','N','H','?','listeners') or l.startswith('unknown') or s['i'] in OK: continue
+                stem=fold(l.split()[-1])[:5]
+                body=fold(re.sub(r"‘[^’]*’",'',s['p']))
+                if len(stem)>=4 and re.search(r"(?:^|[,“]\s*|\b(?:kho|pana|tvaṁ|ca)\s*,?\s*)"+re.escape(stem)+r"[a-z]*\s*[,!?]", body) and not re.search(r"\b(?:ayasma|ayasmato|ayasmantam)\s+"+re.escape(stem), body):
+                    res[nk].append((s['i'],l,s['p'][:80]))
+for nk,v in res.items():
+    print(nk,len(v))
+    if '--all' in sys.argv:
+        for x in v: print('  ',*x)

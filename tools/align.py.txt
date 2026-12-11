@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""จับคู่หน่วยสูตรฉบับหลวง (ไทย) กับรหัส SuttaCentral ด้วยชื่อสูตร (ถอดอักษรเป็นโครงพยัญชนะ) + ลำดับ
+ใช้: python3 -I align.py parsed.json sn-index.json out_map.json
+"""
+import json, re, sys, unicodedata
+from difflib import SequenceMatcher
+
+TH2R = {'ก': 'k', 'ข': 'kh', 'ค': 'g', 'ฆ': 'gh', 'ง': 'n', 'จ': 'c', 'ฉ': 'ch', 'ช': 'j', 'ซ': 's', 'ฌ': 'jh', 'ญ': 'n',
+        'ฎ': 'd', 'ฏ': 't', 'ฐ': 'th', 'ฑ': 'd', 'ฒ': 'dh', 'ณ': 'n', 'ด': 'd', 'ต': 't', 'ถ': 'th', 'ท': 'd', 'ธ': 'dh',
+        'น': 'n', 'บ': 'b', 'ป': 'p', 'ผ': 'ph', 'ฝ': 'f', 'พ': 'b', 'ฟ': 'f', 'ภ': 'bh', 'ม': 'm', 'ย': 'y', 'ร': 'r',
+        'ล': 'l', 'ว': 'v', 'ศ': 's', 'ษ': 's', 'ส': 's', 'ห': 'h', 'ฬ': 'l', 'อ': '', 'ฮ': 'h', 'ำ': 'm', 'ํ': 'm',
+        'ฤ': 'r'}
+ORD = ['pathama', 'dutiya', 'tatiya', 'catuttha', 'pancama', 'chattha', 'sattama', 'atthama', 'navama', 'dasama']
+
+
+def fold(s):
+    s = unicodedata.normalize('NFD', s)
+    return ''.join(c for c in s if not unicodedata.combining(c)).lower()
+
+
+def skel_pali(t):
+    t = fold(t).replace('sutta', '').replace(' ', '')
+    for o in ORD:
+        if t.startswith(o) and len(t) > len(o) + 2:
+            t = t[len(o):]
+    t = re.sub(r"[^a-z]", '', t)
+    t = re.sub(r"[aeiou]", '', t)
+    t = t.replace('h', '')  # ลดความต่างการถอดพยัญชนะมีลม
+    return t
+
+
+def skel_thai(t):
+    t = re.sub(r"ที่\s*[๐-๙]+", '', t or '')
+    t = t.replace('รร', 'มม')
+    for pre in ('ปฐม', 'ทุติย', 'ตติย', 'จตุตถ', 'ปัญจม', 'ฉัฏฐ', 'สัตตม', 'อัฏฐม', 'นวม', 'ทสม'):
+        if t.startswith(pre) and len(t) > len(pre) + 4:
+            t = t[len(pre):]
+    t = re.sub(r"[๐-๙\.\-\s]", '', t)
+    t = t.replace('สูตร', '')
+    out = ''.join(TH2R.get(c, '') for c in t)
+    return out.replace('h', '')
+
+
+def sim(a, b):
+    if not a or not b:
+        return 0.0
+    r = SequenceMatcher(None, a, b).ratio()
+    sh, lo = (a, b) if len(a) <= len(b) else (b, a)
+    if len(sh) >= 4 and sh in lo:
+        r = max(r, 0.8)
+    return r
+
+
+def align(thai, sc, plen=None, ratio=None):
+    n, m = len(thai), len(sc)
+    ts = [skel_thai(u['title']) for u in thai]
+    ss = [skel_pali(s['tp']) for s in sc]
+    tl = [len(u.get('text', '')) for u in thai]
+    S = [[0.0] * m for _ in range(n)]
+    T = [[0.0] * m for _ in range(n)]
+    for i in range(n):
+        for j in range(m):
+            t = sim(ts[i], ss[j])
+            T[i][j] = t
+            if plen and ratio:
+                pl = plen.get(sc[j]['id'], 0) * ratio
+                ls = min(tl[i], pl) / max(tl[i], pl) if tl[i] and pl else 0.3
+                S[i][j] = 0.65 * t + 0.35 * ls - 0.45
+            else:
+                S[i][j] = t - 0.55
+    dp = [[0.0] * (m + 1) for _ in range(n + 1)]
+    bk = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            best, b = dp[i - 1][j], 1
+            if dp[i][j - 1] > best:
+                best, b = dp[i][j - 1], 2
+            s = S[i - 1][j - 1]
+            if s > 0 and T[i - 1][j - 1] >= 0.45 and dp[i - 1][j - 1] + s > best:
+                best, b = dp[i - 1][j - 1] + s, 3
+            dp[i][j], bk[i][j] = best, b
+    pairs = []
+    i, j = n, m
+    while i > 0 and j > 0:
+        if bk[i][j] == 3:
+            pairs.append((i - 1, j - 1, T[i - 1][j - 1]))
+            i, j = i - 1, j - 1
+        elif bk[i][j] == 1:
+            i -= 1
+        else:
+            j -= 1
+    return list(reversed(pairs))
+
+
+def main():
+    vols = json.load(open(sys.argv[1]))
+    index = json.load(open(sys.argv[2]))
+    import glob, os
+    plen = {}
+    for f in glob.glob(os.path.dirname(sys.argv[2]) + '/sn-sn*.json'):
+        for su in json.load(open(f)):
+            plen[su['id']] = sum(len(x['p']) for x in su['segs'] if x['s'] != 'H')
+    volmap = {15: (1, 11), 16: (12, 21), 17: (22, 34), 18: (35, 44), 19: (45, 56)}
+    result = {}
+    report = []
+    for v, units in zip(range(15, 20), vols):
+        lo, hi = volmap[v]
+        sc = [s for s in index if lo <= int(s['g'][2:]) <= hi]
+        p0 = align(units, sc)
+        rs = sorted(len(units[i].get('text', '')) / plen[sc[j]['id']] for i, j, t in p0 if t >= 0.9 and plen.get(sc[j]['id']))
+        ratio = rs[len(rs) // 2] if rs else 1.0
+        pairs = align(units, sc, plen, ratio)
+        matched_sc = {j: (i, sc_) for i, j, sc_ in pairs}
+        matched_th = {i for i, j, _ in pairs}
+        # หน่วยไทยที่เป็นช่วง เช่น "๕ สิขีสูตร- ๙ กัสสปสูตร" ครอบคลุม SC หลายสูตร
+        for i, j, _ in list(pairs):
+            t2 = units[i].get('title2')
+            if t2:
+                best, bk2 = 0, None
+                for k in range(j + 1, min(len(sc), j + 15)):
+                    sc2 = sim(skel_thai(t2), skel_pali(sc[k]['tp']))
+                    if sc2 > best:
+                        best, bk2 = sc2, k
+                if bk2 is not None and best >= 0.55:
+                    for k in range(j + 1, bk2 + 1):
+                        if k not in matched_sc:
+                            matched_sc[k] = (i, -1)
+        anchors = sorted((j, i) for j, (i, _) in matched_sc.items())
+        aj = [a[0] for a in anchors]
+        import bisect
+        for j, s in enumerate(sc):
+            if j in matched_sc:
+                i, score = matched_sc[j]
+                result[s['id']] = {'v': v, 'u': [i], 'how': 'title' if score >= 0 else 'range', 'score': round(max(score, 0), 2)}
+                continue
+            p = bisect.bisect_left(aj, j)
+            pj, pi = (anchors[p - 1] if p > 0 else (-1, -1))
+            nj, ni = (anchors[p] if p < len(anchors) else (len(sc), len(units)))
+            gap_sc = nj - pj - 1
+            gap_th = [k for k in range(pi + 1, ni)]
+            if gap_sc == len(gap_th) and gap_sc > 0:
+                result[s['id']] = {'v': v, 'u': [gap_th[j - pj - 1]], 'how': 'gap1', 'score': 0}
+            else:
+                result[s['id']] = {'v': v, 'u': gap_th if gap_th else ([pi] if pi >= 0 else []), 'how': 'uncertain', 'score': 0}
+        unmatched_th = [i for i in range(len(units)) if i not in matched_th]
+        report.append((v, len(sc), len(pairs), len(units), len(unmatched_th)))
+    json.dump(result, open(sys.argv[3], 'w'), ensure_ascii=False)
+    for r in report:
+        print('vol %d: SC %d suttas, title-matched %d, Thai units %d, Thai unmatched %d' % r)
+    from collections import Counter
+    print(Counter(x['how'] for x in result.values()))
+
+
+if __name__ == '__main__':
+    main()

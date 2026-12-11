@@ -1,0 +1,8 @@
+import json,sys
+th=json.load(open('site/data/th-v25.json')); sp=json.load(open('site/data/spk-v25.json'))
+I={m['id']:m for m in json.load(open('site/data/kn-index.json'))}
+W=int(sys.argv[2]) if len(sys.argv)>2 else 90
+for sid in sys.argv[1].split(','):
+    u=I[sid]['th'][1][0]; X=th[u]['x']; print('=====',sid,u)
+    for a,b,l in sp[str(u)]:
+        t=X[a:b].replace('\n','⏎'); print(f'{l} {a}-{b}: {t[:W]}{" … "+t[-40:] if len(t)>W else ""}')

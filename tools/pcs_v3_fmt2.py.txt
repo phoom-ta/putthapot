@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""ฉบับ ๓ รอบ ๒ ข: หัวข้อย่อย ย่อหน้าสั้น ขีดเน้น ในส่วน s-phassa และ s-tanha  ใช้: pcs_v3_fmt2.py <in> <out>"""
+import json, sys
+sys.path.insert(0, 'build'); from sfmt import fmt
+N = json.load(open(sys.argv[1])); S = {s['id']: s for s in N['sections']}
+fmt(S['s-phassa'], [
+  ('สฬายตนะ: อายตนะหก และ "สิ่งทั้งปวง"', [['p-sal', 'p-sabba'], ['p-oldkamma', 'p-oldkamma2'], ['p-nr-sal']]),
+  ('ผัสสะ: การประจวบของสามอย่าง', [['p-pha'], ['p-tri'], ['p-9393'], ['p-9393b'], ['p-phuttho']]),
+  ('ผัสสะอาศัย "คู่" และเป็นอาหาร', [['p-1219', 'p-1219b'], ['p-food4'], ['p-ph12b']]),
+  ('เวทนา: เกิดจากผัสสะ มีสามแบบ', [['p-ved', 'p-ved3'], ['p-tadapi']]),
+  ('หลังเวทนา: สัญญา วิตก ปปัญจะ (MN 18 · ระดับ B)', [['p-mn18', 'p-mn18ok']]),
+  ('สิ่งที่ตัวบทไม่ได้ประสาน', [['p-ph-contrast']]),
+], keys={'p-sal', 'p-oldkamma', 'p-tri', 'p-9393b', 'p-phuttho', 'p-ved3', 'p-tadapi'})
+fmt(S['s-tanha'], [
+  ('ตัณหาคืออะไร', [['p-tan3'], ['p-tan'], ['p-tan2sets']]),
+  ('เวทนาเป็นปัจจัยแก่ตัณหา', [['p-dn-ved'], ['p-dn-ved2'], ['p-35106'], ['p-12-5']]),
+  ('อีกสายหนึ่งจากเวทนา: แสวงหาจนถึงอกุศล (DN 15)', [['p-dn9']]),
+  ('เวทนาสามกับอนุสัยสาม', [['p-anu'], ['p-anu1'], ['p-anu2'], ['p-anu3'], ['p-363']]),
+  ('ลูกศรสองดอก (SN 36.6)', [['p-366q'], ['p-arrow'], ['p-arrow2'], ['p-arrow3'], ['p-sutava']]),
+  ('สิ่งที่ตัวบทไม่ได้ตรัส', [['p-notforced'], ['p-nottanha'], ['p-adukkha']]),
+], keys={'p-tan3', 'p-dn-ved', 'p-35106', 'p-anu', 'p-anu1', 'p-363', 'p-arrow', 'p-arrow2', 'p-sutava'})
+json.dump(N, open(sys.argv[2], 'w'), ensure_ascii=False, indent=1)
+print('ok')

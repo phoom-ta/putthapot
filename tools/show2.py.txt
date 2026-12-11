@@ -1,0 +1,19 @@
+import json,sys,re
+S=json.load(open(sys.argv[1])); D='site/data'
+sid=sys.argv[2]; lo=sys.argv[3] if len(sys.argv)>3 else None; hi=sys.argv[4] if len(sys.argv)>4 else None
+pre=re.match(r'[a-z]+',sid).group(0)
+I={m['id']:m for m in json.load(open(f'{D}/{pre}-index.json'))}
+keys=[k for k in S if k==sid or S[k].get('sid')==sid]
+for key in keys:
+    o=S[key]; X=json.load(open(f"{D}/th-v{o['v']:02d}.json"))[o['u']]['x']
+    segs=[]
+    for i in o.get('ids',[o.get('sid',sid)]):
+        segs+=[s for s in json.load(open(f"{D}/{pre}-{I[i]['g']}.json")) if s['id']==i][0]['segs']
+    m={k:(a,b) for k,a,b in o['m']}
+    on=lo is None
+    for k,x in enumerate(segs):
+        if x['i']==lo: on=True
+        if on:
+            a,b=m.get(k,(None,None))
+            print(f"{x['i']:14}|{x['s'][:3]:3}|",x['p'][:45],'|',X[a:b][:75].replace('\n','⏎') if a is not None else '〃')
+        if x['i']==hi: break

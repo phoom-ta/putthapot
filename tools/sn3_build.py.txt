@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""สร้างไฟล์ short note ฉบับ ๓ สำหรับหน้าเว็บ จาก JSON ตามแบบฟอร์มกลาง (ที่ผ่าน sn3_check.py แล้ว)
+- เติม "sutta" (รหัสไฟล์บาลี เช่น an2.141 → an2.141-150, dhp354 → dhp334-359) ให้ทุก ref
+- suttas[].parts: เติม level = lv (ให้แผงสรุปพระสูตรเดิมใช้ได้)
+- เขียน data/snote-<note>.json และปรับรายการเรื่อง data/snotes.json
+ใช้: python3 -I sn3_build.py <note.json> <data dir>
+"""
+import json, sys, re, os
+SRC, D = sys.argv[1], sys.argv[2]
+N = json.load(open(SRC))
+IDX = {}
+for pre in ('dn', 'mn', 'sn', 'an', 'kn'):
+    for m in json.load(open(f'{D}/{pre}-index.json')):
+        IDX[m['id']] = m
+SEG2S, loaded = {}, set()
+
+
+def load(sid):
+    g = IDX[sid]['g']
+    if g in loaded: return
+    loaded.add(g)
+    f = f'{D}/{g}-{g}.json' if g in ('dhp', 'ud', 'iti', 'snp') else f"{D}/{re.match(r'[a-z]+', g).group(0)}-{g}.json"
+    for su in json.load(open(f)):
+        for s in su['segs']:
+            SEG2S.setdefault(s['i'].split(':')[0], su['id'])
+
+
+def sutta_of(seg):
+    p = seg.split(':')[0]
+    if p in SEG2S: return SEG2S[p]
+    m = re.match(r'([a-z]+)(\d+)(?:\.(\d+))?$', p)
+    for sid in IDX:
+        if sid == p: load(sid); break
+        r = re.match(r'([a-z]+)(\d+)(?:\.(\d+))?(?:-(\d+))?$', sid)
+        if not r or not m or r.group(1) != m.group(1) or not r.group(4): continue
+        if m.group(3) is None and r.group(3) is None and int(r.group(2)) <= int(m.group(2)) <= int(r.group(4)): load(sid); break
+        if m.group(3) and r.group(3) and r.group(2) == m.group(2) and int(r.group(3)) <= int(m.group(3)) <= int(r.group(4)): load(sid); break
+    return SEG2S.get(p)
+
+
+miss = []
+
+
+def walk(o):
+    if isinstance(o, dict):
+        if isinstance(o.get('seg'), str):
+            s = sutta_of(o['seg'])
+            if s: o['sutta'] = s
+            else: miss.append(o['seg'])
+        for v in o.values(): walk(v)
+    elif isinstance(o, list):
+        for v in o: walk(v)
+
+
+walk({k: v for k, v in N.items() if k != 'suttas'})
+for sid, S in N['suttas'].items():
+    for p in S.get('parts', []):
+        p['level'] = p.get('lv')
+N['nsuttas'] = len(N['suttas'])
+out = f"{D}/snote-{N['note']}.json"
+json.dump(N, open(out, 'w'), ensure_ascii=False, separators=(',', ':'))
+L = json.load(open(f'{D}/snotes.json')) if os.path.exists(f'{D}/snotes.json') else []
+_old = {x['id']: x for x in L}
+_ord = _old.get(N['note'], {}).get('order', max([x.get('order', 0) for x in L] + [0]) + 1)
+L = [x for x in L if x['id'] != N['note']]
+L.append({'order': _ord, 'id': N['note'], 'title': N['title'], 'pali': N.get('pali', ''), 'question': N.get('question', ''), 'updated': N.get('updated', ''),
+          'version': N.get('version'), 'sections': len(N['sections']), 'suttas': len(N['suttas']),
+          'figures': sum(len(s.get('figures', [])) for s in N['sections']), 'shape': N['core']['shape'],
+          **{k: N[k] for k in ('icon', 'color') if N.get(k)}})
+L.sort(key=lambda x: x.get('order', 99))  # ลำดับในเมนู = ลำดับที่ทำ (ผู้ใช้ขอ 28 พ.ย.)
+json.dump(L, open(f'{D}/snotes.json', 'w'), ensure_ascii=False, indent=1)
+print(out, 'missing sutta for', miss[:5], len(miss))

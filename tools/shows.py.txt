@@ -1,0 +1,12 @@
+import json,sys
+D='site/data'
+for sid in sys.argv[1:]:
+    for v in range(9,26):
+        try: th=json.load(open(f'{D}/th-v{v:02d}.json')); sp=json.load(open(f'{D}/spk-v{v:02d}.json'))
+        except FileNotFoundError: continue
+        for k,u in enumerate(th):
+            if sid in u['sc']:
+                X=u['x']; print('##',v,k,u['sc'][:3])
+                for a,b,l in sp.get(str(k),[]):
+                    t=X[a:b].strip().replace('\n','⏎')
+                    if t: print(' ',l,t[:90])

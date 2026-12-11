@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""แบ่งตอนสำหรับนิกายที่ฉบับบาลีมีหัวข้อย่อยน้อย (เช่น มัชฌิมนิกาย)
+หลัก: ตัดเฉพาะที่ต้นข้อของฉบับหลวง [ข้อ] ซึ่งตรงกับต้นย่อหน้าบาลี และชอบจุดเปลี่ยนฉาก/ผู้พูด
+       (ครั้งนั้น ลำดับนั้น สมัยนั้น / atha kho, tena kho pana samayena / ผู้พูดเปลี่ยน) และหัวข้อบาลีถ้ามี
+       ความยาวตอนเป้าหมาย ~4,500 อักษรไทย (อย่างน้อย 1,500) เพื่อให้แต่ละตอนครบใจความแต่ไม่ยาวเกิน
+ใช้: python3 -I sections_chunk.py <prefix> <data dir> <all|sutta ids...> [--min 9000]
+เพิ่ม/แทน 'sec' ใน {prefix}-index.json: [{i, h, hp, he, c, k, b, w, how}]
+"""
+import json, re, sys, os
+from collections import Counter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sections import skel_t, skel_r, names_in, dedup, TH2R  # noqa
+
+TARGET = 4500
+MINLEN = 1500
+SCENE_TH = re.compile(r"^\[[๐-๙]+\]\s*(ก็สมัยนั้น|สมัยนั้น|ครั้งนั้นแล|ครั้งนั้น|ลำดับนั้น|ครั้นแล้ว|สมัยหนึ่ง|ครั้นเวลาเช้า|ครั้นเวลาเย็น|ภายหลัง)")
+TDIG = '๐๑๒๓๔๕๖๗๘๙'
+
+
+def tnum(s):
+    return int(''.join(str(TDIG.index(c)) for c in s))
+
+
+def para_key(i):
+    b = i.split(':')[1]
+    return b.rsplit('.', 1)[0] if '.' in b else b
+
+
+def label(text):
+    t = re.sub(r"^\[[๐-๙]+\]\s*", '', text.strip())
+    t = re.sub(r"\s+", ' ', t)
+    if len(t) <= 46:
+        return t
+    cut = t.rfind(' ', 20, 46)
+    return t[:cut if cut > 0 else 46] + '…'
+
+
+def chunk(s, segs, X):
+    T = len(X)
+    # ย่อหน้าบาลี
+    paras = []
+    for x in segs:
+        if x['i'].split(':')[1].startswith('0.'):
+            continue
+        k = para_key(x['i'])
+        if x['s'] == 'H':
+            paras.append({'k': k, 'segs': [], 'head': x})
+            continue
+        if not paras or paras[-1]['k'] != k:
+            if paras and paras[-1]['segs'] == [] and paras[-1].get('head'):
+                paras[-1]['k'] = k
+            else:
+                paras.append({'k': k, 'segs': [], 'head': None})
+        paras[-1]['segs'].append(x)
+    paras = [p for p in paras if p['segs']]
+    plen = [sum(len(x['p']) for x in p['segs']) for p in paras]
+    tot = sum(plen) or 1
+    acc = 0
+    prev_spk = None
+    for p, L in zip(paras, plen):
+        p['f'] = acc / tot
+        acc += L
+        p0 = p['segs'][0]
+        pl = p0['p'].lower()
+        p['scene'] = bool(p['head']) or pl.startswith(('atha kho', 'tena kho', 'ekaṁ samayaṁ', 'atha ')) or (p0['s'] == 'N' and prev_spk not in (None, 'N'))
+        prev_spk = p['segs'][-1]['s']
+    # จุดตัดไทย: ต้นข้อ
+    cands = [0] + [m.start() + (1 if X[m.start()] == '\n' else 0) for m in re.finditer(r"\n\[[๐-๙]+\]", X)]
+    if len(cands) < 3:
+        # สูตรข้อเดียว (เช่น อังคุตตรนิกาย) → ใช้ต้นย่อหน้าเป็นจุดตัด
+        cands = [0] + [m.end() for m in re.finditer(r"\n", X)]
+    cands = sorted(set(cands))
+    C = len(cands)
+    heads_f = [p['f'] for p in paras if p['head']]
+
+    def cut_bonus(c):
+        b = 0.0
+        if SCENE_TH.match(X[c:c + 40]):
+            b += 0.25
+        g = c / T
+        if any(abs(g - hf) < 0.015 for hf in heads_f):
+            b += 0.8
+        return b
+
+    def seg_cost(a, b):
+        L = b - a
+        cst = ((L - TARGET) / TARGET) ** 2 + 0.15
+        if L < MINLEN:
+            cst += 4
+        if L > 2.2 * TARGET:
+            cst += 1.5
+        return cst
+    ends = cands[1:] + [T]
+    INF = float('inf')
+    best = [INF] * (C + 1)
+    arg = [-1] * (C + 1)
+    best[0] = 0.0
+    pos = cands + [T]
+    for j in range(1, C + 1):
+        for i in range(j):
+            if best[i] == INF:
+                continue
+            v = best[i] + seg_cost(pos[i], pos[j]) - (cut_bonus(pos[i]) if i > 0 else 0)
+            if v < best[j]:
+                best[j], arg[j] = v, i
+    cuts = []
+    j = C
+    while j > 0:
+        i = arg[j]
+        cuts.append(pos[i])
+        j = i
+    cuts = sorted(set(cuts))
+    if len(cuts) < 2:
+        return None
+    # จับคู่จุดตัดไทยกับต้นย่อหน้าบาลี (ตามสัดส่วน + ชื่อเฉพาะ + ฉาก)
+    cum = [0] * (T + 1)
+    for i_, ch in enumerate(X):
+        cum[i_ + 1] = cum[i_] + len(TH2R.get(ch, ''))
+    sk_all = skel_t(X)
+    def pwords(sg):
+        ws = set()
+        for x in sg:
+            for w in re.findall(r"[a-zāīūṭḍṇñṅḷṁ]{6,}", x['p'].lower()):
+                sk = dedup(skel_r(w))
+                if len(sk) >= 4:
+                    ws.add(sk)
+        return ws
+    pw_all = [pwords(p['segs']) for p in paras]
+    dfp = Counter(sk for ws in pw_all for sk in ws)
+    pw_head = [set(sk for sk in pwords(p['segs'][:3]) if dfp[sk] <= 2) for p in paras]
+    picks = [0]
+    for c in cuts[1:]:
+        g = c / T
+        after = dedup(sk_all[cum[c]:cum[min(T, c + 500)]])
+        before = dedup(sk_all[cum[max(0, c - 500)]:cum[c]])
+        bestp, bv = None, INF
+        for pi in range(picks[-1] + 1, len(paras)):
+            p = paras[pi]
+            d = abs(p['f'] - g)
+            if d > 0.12:
+                if p['f'] > g:
+                    break
+                continue
+            nm = [w for w, sk in names_in(' '.join(x['e'] for x in p['segs'][:3])) if dedup(sk) in after and dedup(sk) not in before]
+            pa = [sk for sk in pw_head[pi] if sk in after and sk not in before]
+            v = d - (0.012 if p['scene'] else 0) - min(0.03, 0.015 * len(nm)) - min(0.06, 0.02 * len(pa)) - (0.03 if p['head'] else 0)
+            if v < bv:
+                bv, bestp = v, pi
+        if bestp is None:
+            bestp = min(range(picks[-1] + 1, len(paras)), key=lambda pi: abs(paras[pi]['f'] - g)) if picks[-1] + 1 < len(paras) else None
+        if bestp is None:
+            break
+        picks.append(bestp)
+    cuts = cuts[:len(picks)]
+    out = []
+    for n, (c, pi) in enumerate(zip(cuts, picks)):
+        end_pi = picks[n + 1] if n + 1 < len(picks) else len(paras)
+        ssegs = [x for p in paras[pi:end_pi] for x in p['segs']]
+        nb = len(ssegs) or 1
+        b = round(100 * sum(1 for x in ssegs if x['s'] == 'B') / nb)
+        others = Counter(x['s'] for x in ssegs if x['s'] not in ('B', 'N', 'H'))
+        ks = re.findall(r"\[([๐-๙]+)\]", X[:c + 12])
+        k = tnum(ks[-1]) if ks else None
+        end = cuts[n + 1] if n + 1 < len(cuts) else T
+        hd = paras[pi]['head']
+        out.append({'i': paras[pi]['segs'][0]['i'] if n else segs[0]['i'], 'h': label(X[c:end]) if not (hd and hd['e']) else '',
+                    'hp': re.sub(r"^\d+\.\s*", '', hd['p']).strip() if hd else '', 'he': re.sub(r"^\d+\.\s*", '', hd['e']).strip() if hd else '',
+                    'c': c, 'k': k, 'b': b, 'w': [o for o, _ in others.most_common(2)], 'how': 'chunk'})
+    return out
+
+
+def main():
+    pre, data = sys.argv[1], sys.argv[2]
+    args = sys.argv[3:]
+    mn = 9000
+    if '--min' in args:
+        mn = int(args[args.index('--min') + 1])
+        args = [a for a in args if a not in ('--min', str(mn))]
+    index = json.load(open(f'{data}/{pre}-index.json'))
+    ids = [s['id'] for s in index] if args == ['all'] else args
+    byid = {s['id']: s for s in index}
+    thc = {}
+    rep = []
+    for sid in ids:
+        s = byid[sid]
+        if 'th' not in s:
+            continue
+        v = s['th'][0]
+        thc.setdefault(v, json.load(open(f'{data}/th-v{v:02d}.json')))
+        X = thc[v][s['th'][1][0]]['x']
+        if len(X) < mn:
+            s.pop('sec', None)
+            s.pop('secv', None)
+            continue
+        pf = f'{data}/{pre}-{s["g"]}.json'
+        if not os.path.exists(pf):
+            pf = f'{data}/{s["g"]}-{s["g"]}.json'
+        segs = [x for x in json.load(open(pf)) if x['id'] == sid][0]['segs']
+        out = chunk(s, segs, X)
+        if out:
+            s['sec'] = out
+            s['secv'] = False
+            lens = [(out[i + 1]['c'] if i + 1 < len(out) else len(X)) - o['c'] for i, o in enumerate(out)]
+            rep.append((sid, len(out), min(lens), max(lens)))
+        else:
+            s.pop('sec', None)
+    json.dump(index, open(f'{data}/{pre}-index.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+    for r in rep:
+        print('%s: %d ตอน (ยาว %d–%d อักษร)' % r)
+
+
+if __name__ == '__main__':
+    main()

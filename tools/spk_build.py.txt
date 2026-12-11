@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""สร้างไฟล์ป้ายผู้พูดระดับประโยคของข้อความไทย: data/spk-vNN.json = {หน่วยไทย: [[เริ่ม, จบ, ป้าย], ...]}
+ป้าย: B พระผู้มีพระภาค · O ผู้อื่น · N ผู้รวบรวม/บรรยาย · H หัวข้อฉบับหลวง · ? ยังไม่ระบุ
+ใช้: python3 -I spk_build.py <data dir> <prefix เช่น mn>
+"""
+import json, sys, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import spk_align as A
+
+D, pre = sys.argv[1], sys.argv[2]
+I = json.load(open(f'{D}/{pre}-index.json'))
+TH, out, aln = {}, {}, {}
+n = 0
+for m in I:
+    if not m.get('th'):
+        continue
+    v, us = m['th']
+    if len(us) != 1:
+        continue
+    TH.setdefault(v, json.load(open(f'{D}/th-v{v:02d}.json')))
+    X = TH[v][us[0]]['x']
+    segs = [s for s in json.load(open(f'{D}/{pre}-{m["g"]}.json')) if s['id'] == m['id']][0]['segs']
+    res = A.align(segs, X)
+    # แผนที่ไทย ↔ ท่อนบาลี: [ตำแหน่งเริ่มชิ้นไทย, ลำดับท่อนในไฟล์บาลีของสูตร] เก็บเมื่อท่อนที่จับคู่เปลี่ยน (เพิ่มขึ้นเสมอ)
+    pos = {x['i']: k for k, x in enumerate(segs)}
+    # ระดับข้อ: ต้นข้อไทย ↔ ต้นย่อหน้าบาลี (align_blocks) เป็นโครง แล้วเติมจุดย่อยจากการจับคู่รายชิ้นที่อยู่ในช่วงเดียวกัน
+    pts = []
+    for (ba, bb), ps in A.align_blocks(segs, X):
+        if not ps:
+            continue
+        k0, k1 = pos[ps[0]['i']], pos[ps[-1]['i']]
+        if pts and k0 <= pts[-1][1]:
+            continue
+        pts.append([ba, k0])
+        for a, b, lab, pi, conf in res:
+            k = pos.get(pi)
+            if ba < a < bb and k is not None and k0 < k <= k1 and k > pts[-1][1]:
+                pts.append([a, k])
+    aln.setdefault(v, {})[str(us[0])] = pts
+    spans = []
+    for a, b, lab, pi, conf in res:
+        if spans and spans[-1][2] == lab:
+            spans[-1][1] = b  # รวมช่วงติดกันที่ป้ายเดียวกัน (รวมช่องว่างระหว่างชิ้น)
+        else:
+            if spans:
+                spans[-1][1] = a  # ให้ช่วงต่อเนื่องไม่มีรู
+            spans.append([a, b, lab])
+    if spans:
+        spans[0][0] = 0
+        spans[-1][1] = len(X)
+    out.setdefault(v, {})[str(us[0])] = spans
+    n += 1
+for v, d in out.items():
+    p = f'{D}/spk-v{v:02d}.json'
+    old = json.load(open(p)) if os.path.exists(p) else {}
+    old.update(d)
+    json.dump(old, open(p, 'w'), ensure_ascii=False, separators=(',', ':'))
+    print(p, len(old), 'หน่วย')
+for v, d in aln.items():
+    p = f'{D}/aln-v{v:02d}.json'
+    old = json.load(open(p)) if os.path.exists(p) else {}
+    old.update(d)
+    json.dump(old, open(p, 'w'), ensure_ascii=False, separators=(',', ':'))
+print('suttas', n)

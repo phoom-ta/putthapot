@@ -1,0 +1,16 @@
+"""ดูสีผู้พูดไทย: thv.py <sutta> [คำค้น] [ความยาว]  — พิมพ์ข้อความไทยเป็นช่วงพร้อมป้าย"""
+import json,sys
+D='site/data'; sid=sys.argv[1]; q=sys.argv[2] if len(sys.argv)>2 else None; L=int(sys.argv[3]) if len(sys.argv)>3 else 1500
+for v in range(9,26):
+    th=json.load(open(f'{D}/th-v{v:02d}.json'))
+    for k,u in enumerate(th):
+        if sid in u['sc']:
+            sp=json.load(open(f'{D}/spk-v{v:02d}.json')).get(str(k),[]); X=u['x']
+            i=X.find(q) if q else 0
+            if q and i<0: print('not found in',v,k); continue
+            a0=max(0,i-200); b0=min(len(X),i+L)
+            print(f'== v{v} u{k} len {len(X)}  sc={u["sc"][:5]}')
+            for a,b,l in sp:
+                if b<=a0 or a>=b0: continue
+                print(f'[{l}] {a}-{b}:', X[max(a,a0):min(b,b0)].replace("\n","⏎"))
+            sys.exit()

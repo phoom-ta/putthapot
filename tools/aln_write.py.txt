@@ -1,0 +1,16 @@
+"""เขียน data/aln-vNN.json จากผล segmap2: {หน่วยไทย: [[ต้นไทย, ลำดับท่อนบาลี], …, [ต้นหัวข้อ, -1, จบหัวข้อ]]}
+เฉพาะหน่วยไทยที่ตรงกับสูตรเดียว (หน่วยที่ครอบหลายสูตร ลำดับท่อนจะไม่ตรงกับไฟล์ของสูตรใดสูตรหนึ่ง จึงข้าม)
+ใช้: aln_write.py <segmap.json> <data dir>"""
+import json, sys, os
+S = json.load(open(sys.argv[1])); D = sys.argv[2]
+out = {}
+for sid, o in S.items():
+    if 'ids' in o or o.get('part'): continue
+    pts = [[a, k] for k, a, b in o['m']] + [[a, -1, b] for a, b in o['h']]
+    out.setdefault(o['v'], {})[str(o['u'])] = sorted(pts, key=lambda p: (p[0], p[1]))
+for v, d in out.items():
+    p = f'{D}/aln-v{v:02d}.json'
+    old = json.load(open(p)) if os.path.exists(p) else {}
+    old.update(d)
+    json.dump(old, open(p, 'w'), ensure_ascii=False, separators=(',', ':'))
+    print(p, len(d))

@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""v72: แก้ข้อความเพี้ยนจาก PDF ทั้งคลัง (รักษาความยาว)
+(๑) สระบน/วรรณยุกต์ของพยางค์หน้าไปติดพยางค์ถัดไป จนเกิดลำดับที่ผิดเสมอ (วรรณยุกต์หรือสระบนตามด้วยสระบน/ไม้หันอากาศอีกตัว)
+    เช่น นจี้ัก → นี้จัก · ทพี่ึ่ง → ที่พึ่ง — ย้ายกลับเมื่อรูปที่ย้ายแล้วพบในคลังอย่างน้อย ๓ ครั้ง
+(๒) ภิกษุณจี + ช่องว่าง → ภิกษุณีจ + ZWSP (mn73, mn142)
+ใช้: th_pdf_v72.py <data dir> [--write]"""
+import json,sys,re
+from collections import Counter
+D=sys.argv[1]; W='--write' in sys.argv
+V={v:json.load(open(f'{D}/th-v{v:02d}.json')) for v in range(9,26)}
+ALL='\n'.join(t['x'] for T in V.values() for t in T)
+cnt={}
+def C(s):
+    if s not in cnt: cnt[s]=ALL.count(s)
+    return cnt[s]
+K='ก-ฮ'
+rx=re.compile(f'([{K}])([{K}])([ิ-ื])([่-๋]?)(?=[ัิ-ื])')
+tot=Counter(); S=Counter(); left=Counter()
+for v,T in V.items():
+    for t in T:
+        x=t['x']
+        n=x.count('ภิกษุณจี ')
+        if n: tot['ภิกษุณจี ']+=n; x=x.replace('ภิกษุณจี ','ภิกษุณีจ​')
+        def fix(m):
+            a,b,vw,tn=m.groups(); nx=x[m.end():m.end()+3]
+            new=a+vw+tn+b
+            if C(new+nx[:2])>=3: tot['ย้ายสระ']+=1; S[m.group(0)+nx+'→'+new+nx]+=1; return new
+            left[m.group(0)+nx]+=1; return m.group(0)
+        x=rx.sub(fix,x)
+        t['x']=x
+print(dict(tot)); print(S.most_common(50)); print('ไม่แก้',sum(left.values()),left.most_common(20))
+if W:
+    for v,T in V.items(): json.dump(T,open(f'{D}/th-v{v:02d}.json','w'),ensure_ascii=False,separators=(',',':'))

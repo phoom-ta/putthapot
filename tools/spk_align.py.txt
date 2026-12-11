@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""ส่งต่อป้ายผู้พูดจากท่อนบาลีไปยังข้อความไทยฉบับหลวง (ระดับประโยค)
+ขั้น: (1) ตัดข้อความไทยเป็นชิ้นตามเครื่องหมายประโยค / คำบอกการพูด (ตรัสว่า ทูลว่า กล่าวว่า…) / คำเรียก (ดูกร ข้าแต่) / อักษรย่อผู้พูด (พ. สา. …)
+      (2) จับคู่ชิ้นไทยกับท่อนบาลีแบบเรียงลำดับ (DTW) ใช้ สัดส่วนตำแหน่ง + จุดยึด (คำเรียก ชื่อเฉพาะ) + สัญญาณผู้พูดฝั่งไทย
+      (3) ป้ายของชิ้น = ป้ายของท่อนบาลีที่จับคู่ ถ้าสัญญาณไทยขัดกับป้ายบาลี หรือจับคู่ไม่มั่นใจ → '?'
+ป้าย: B = พระผู้มีพระภาค, N = ผู้รวบรวม/บรรยาย, O = ผู้อื่น, ? = ยังไม่ระบุ
+"""
+import json, re, sys, os, math
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sections import names_in, skel_t, skel_r, dedup  # noqa
+from collections import Counter
+
+SPEECH = r"(?:ตรัส(?:ถาม|ตอบ|เตือน|สอน|พยากรณ์|ชี้แจง)?|ทูล(?:ถาม|ตอบ|ขอ|วิงวอน)?|กราบทูล(?:ถาม)?|กล่าว(?:ถาม|ตอบ|แก้)?|ถาม|ตอบ|พยากรณ์|ร้อง|บอก|ประกาศ|พูด|เปล่งอุทาน|สั่ง|รับสั่ง|ตรัสสั่ง)(?:กะ|แก่|กับ|ต่อ)?[^.?\n]{0,70}?ว่า"
+CUTS = [re.compile(r"(?<=[.?!ฯ])\s+"), re.compile(r"\n"), re.compile(SPEECH + r"\s*"),
+        re.compile(r"\s+(?=ดูกร|ข้าแต่|แน่ะ|ท่านผู้มีอายุ)"), re.compile(r"\s+(?=[ก-ฮ][ก-๙]{0,3}\.\s)")]
+VOC = [  # (บาลี regex, ไทย regex, น้ำหนัก)
+    (r"\bbhikkhave\b", r"ภิกษุทั้งหลาย", 1.0), (r"\bbhikkhu\b|\bbhikkhū\b", r"ภิกษุ", 0.2),
+    (r"\bbhante\b", r"ข้าแต่พระองค์|พระเจ้าข้า|ผู้เจริญ", 1.0), (r"\bāvuso\b", r"ผู้มีอายุ|อาวุโส", 1.0),
+    (r"\bbho\b|\bbhavaṁ\b|\bbhoto\b", r"ท่านพระโคดม|ท่านโคดม|พระโคดมผู้เจริญ|ผู้เจริญ", 0.6),
+    (r"mahārāja", r"มหาบพิตร", 1.0), (r"gahapati", r"คฤหบดี", 0.7), (r"\bānanda\b", r"อานนท์", 1.0),
+    (r"sāriputta", r"สารีบุตร", 1.0), (r"\bbrāhmaṇa\b", r"พราหมณ์", 0.6), (r"aggivessana", r"อัคคิเวสสนะ", 1.0),
+    (r"etadavoca|avoca", r"ว่า", 0.15), (r"\bbhagavā\b|\bbhagavantaṁ\b|\bbhagavato\b", r"พระผู้มีพระภาค", 0.5),
+    (r"tathāgat", r"ตถาคต", 0.6), (r"nibbān", r"นิพพาน", 0.5), (r"sammāsambuddh", r"สัมมาสัมพุทธ", 0.4),
+]
+NARR_START = re.compile(r"^(?:\[[๐-๙]+\]\s*)?(?:ครั้งนั้น|ลำดับนั้น|ครั้นแล้ว|สมัยนั้น|ข้าพเจ้าได้สดับ|สมัยหนึ่ง|ก็สมัยนั้น|ครั้น|เมื่อพระผู้มีพระภาค|เมื่อ.{0,30}กล่าวอย่างนี้)")
+NARR_END = re.compile(SPEECH + r"\s*$")
+NARR_SUBJ = re.compile(r"พระผู้มีพระภาค|ได้|แล้ว|ลำดับนั้น|ครั้งนั้น|ท่านพระ")
+VOC_START = re.compile(r"^(?:\[[๐-๙]+\]\s*)?(?:ดูกร|ข้าแต่|ท่านผู้|ท่านพระโคดม|ท่านโคดม|แน่ะ|ภิกษุทั้งหลาย|ดีละ|สาธุ)")
+TOBUD_TH = re.compile(r"^(?:\[[๐-๙]+\]\s*)?ข้าแต่|เจ้าข้า|เจ้าค่ะ|ข้าแต่พระองค์|พระเจ้าข้า|ข้าแต่พระผู้มีพระภาค|ท่านพระโคดม|ท่านโคดม|ข้าพระองค์|ข้าพเจ้า(?:กราบ)?ทูล|พระองค์อัน")
+ABBR = re.compile(r"^(?:\[[๐-๙]+\]\s*)?([ก-ฮ][ัาิีึืุู]?)\.\s")
+
+
+def th_pieces(x):
+    cuts = []
+    for k, rx in enumerate(CUTS):
+        for m in rx.finditer(x):
+            if k == 2:
+                cuts.append((m.end(), m.end()))  # ตัดหลัง ...ว่า
+            else:
+                cuts.append((m.start(), m.end()))
+    cuts.sort()
+    out, last = [], 0
+    for a, b in cuts:
+        if a < last:
+            continue
+        if a > last:
+            out.append((last, a))
+        last = b
+    if last < len(x):
+        out.append((last, len(x)))
+    # รวมชิ้นสั้นมาก (≤6 อักษร เช่น เลขข้อ) เข้ากับชิ้นถัดไป
+    res = []
+    carry = None
+    for a, b in out:
+        if not x[a:b].strip():
+            continue
+        if carry is not None:
+            a = carry
+            carry = None
+        if len(x[a:b].strip()) <= 6 and not ABBR.match(x[a:b] + ' '):
+            if res and re.search(r"[.?!ฯ]\s*$", x[a:b]) and not re.match(r"\s*\[", x[a:b]):
+                res[-1] = (res[-1][0], b)  # คำท้ายประโยคสั้น ๆ → ต่อท้ายชิ้นก่อน
+                continue
+            carry = a
+            continue
+        res.append((a, b))
+    if carry is not None and res:
+        res[-1] = (res[-1][0], len(x))
+    # อักษรย่อผู้พูด (ภา. มา. พ.) ที่อยู่เดี่ยว → รวมกับชิ้นถัดไป
+    out2 = []
+    k = 0
+    while k < len(res):
+        a, b = res[k]
+        if re.fullmatch(r"\s*(?:\[[๐-๙]+\]\s*)?[ก-ฮ][ัาิีึืุู]?\.\s*", x[a:b]) and k + 1 < len(res):
+            out2.append((a, res[k + 1][1]))
+            k += 2
+            continue
+        out2.append((a, b))
+        k += 1
+    # ชิ้นยาวมาก (ฉบับหลวงมักไม่มีจุดจบประโยค) → ซอยที่ช่องว่างให้ยาวราว ๒๐๐ อักษร เพื่อให้จับคู่ละเอียดขึ้น
+    MAXP = int(os.environ.get('MAXP', '100000'))
+    out3 = []
+    for a, b in out2:
+        while b - a > MAXP:
+            cut = x.rfind(' ', a + 120, a + 220)
+            if cut <= a:
+                break
+            out3.append((a, cut))
+            a = cut + 1
+        out3.append((a, b))
+    return out3
+
+
+BHANTE = re.compile(r"\bbhante\b|\bbho gotama\b|\bayye\b")
+
+
+def pcode(x):
+    """ป้ายบาลีที่ใช้ — ท่อนที่ติด B แต่มีคำเรียกพระพุทธเจ้า (bhante / bho gotama) นอกคำพูดซ้อน = ผู้อื่นพูดกับพระพุทธเจ้า"""
+    c = code_of(x['s'])
+    if c == 'B':
+        p = x['p']
+        q = p.find('‘')
+        head = p if q < 0 else p[:q]
+        if BHANTE.search(head.lower()):
+            return 'O'
+    return c
+
+
+def code_of(tag):
+    if tag == '?':
+        return '?'
+    if tag == 'B':
+        return 'B'
+    if tag in ('N', 'H'):
+        return 'N'
+    return 'O'
+
+
+def th_signal(t):
+    """สัญญาณผู้พูดจากชิ้นไทย: dict ป้าย→ค่าโทษถ้าไม่ตรง"""
+    s = t.strip()
+    m = ABBR.match(s + ' ')
+    if m and os.environ.get('NOABBR'):
+        s = s[m.end():].strip()  # ทดสอบ: ไม่ใช้อักษรย่อ แต่ยังใช้สัญญาณอื่นในชิ้น
+        m = None
+        if not s:
+            return 'S', 1.0
+    if m:
+        return ('B' if m.group(1) == 'พ' else 'O'), 1.2
+    if TOBUD_TH.search(s[:60]) or TOBUD_TH.search(s[-25:]):
+        return 'notB', 1.2
+    if re.match(r"^(?:\[[๐-๙]+\]\s*)?ดูกร(?:ท่าน)?ผู้มีอายุ", s):
+        return 'notB', 0.6
+    if not VOC_START.match(s) and (NARR_START.match(s) or (len(s) < 200 and NARR_END.search(s) and NARR_SUBJ.search(s))):
+        return 'N', 1.0
+    if VOC_START.match(s):
+        return 'S', 1.0
+    return None, 0
+
+
+def align(segs, X, ratio=None):
+    P = [x for x in segs if x['s'] != 'H' and not x['i'].split(':')[1].startswith('0.')]
+    if not P:
+        return []
+    pl = [max(1, len(x['p'])) for x in P]
+    cp = [0]
+    for v in pl:
+        cp.append(cp[-1] + v)
+    Ptot = cp[-1]
+    pieces = th_pieces(X)
+    T = len(X) or 1
+    n, m = len(pieces), len(P)
+    pmid = [(cp[j] + cp[j + 1]) / 2 / Ptot for j in range(m)]
+    tmid = [((a + b) / 2) / T for a, b in pieces]
+    # จุดยึด
+    pv = []
+    for x in P:
+        pt = x['p'].lower()
+        hits = {}
+        for k, (pr, tr, w) in enumerate(VOC):
+            if re.search(pr, pt):
+                hits[k] = w
+        nm = set(dedup(sk) for _, sk in names_in(x['e'])) if x.get('e') else set()
+        ws = set()
+        for w in re.findall(r"[a-zāīūṭḍṇñṅḷṁ]{6,}", pt):
+            k_ = dedup(skel_r(w))
+            if len(k_) >= 4:
+                ws.add(k_)
+        pv.append((hits, nm | ws))
+    df = Counter(k_ for _, ws in pv for k_ in ws)
+    tv = []
+    for a, b in pieces:
+        t = X[a:b]
+        hits = {k for k, (pr, tr, w) in enumerate(VOC) if re.search(tr, t)}
+        sk = dedup(skel_t(t))
+        sg = th_signal(t)
+        if sg[0] is None and tv and tv[-1][2][0] == 'N' and NARR_END.search(X[pieces[len(tv) - 1][0]:pieces[len(tv) - 1][1]]):
+            sg = ('S', 1.0)  # ชิ้นแรกหลัง "...ตรัสว่า/ทูลว่า" = คำพูด ไม่ใช่บรรยาย
+        mv = re.match(r"^(?:\[[๐-๙]+\]\s*)?ดูกร\s*(?:ท่าน)?\s*(\S+)", t.strip())
+        tv.append((hits, sk, sg, dedup(skel_t(mv.group(1)))[:4] if mv else ''))
+    W_POS = float(os.environ.get("WPOS", "40"))
+    BAND = 0.12
+    INF = 1e18
+    codes = [pcode(x) for x in P]
+    spk_sk = [''.join(dedup(k_) for _, k_ in names_in(x['s'][0].upper() + x['s'][1:])) if code_of(x['s']) == 'O' else '' for x in P]
+    # ต้นตาพูด: ชิ้นไทยที่ขึ้นต้นคำพูดใหม่ ควรตรงกับท่อนบาลีที่เปิดเครื่องหมายคำพูด “ ของผู้พูดคนใหม่
+    pstart = [x['p'].lstrip().startswith('“') and (j == 0 or codes[j - 1] != codes[j]) for j, x in enumerate(P)]
+    tstart = []
+    for i, (a, b) in enumerate(pieces):
+        t = X[a:b].strip()
+        sg = tv[i][2][0]
+        tstart.append(bool(sg in ('S', 'notB', 'B', 'O') or ABBR.match(t + ' ') or VOC_START.match(t)))
+    W_TURN = float(os.environ.get('WTURN', '0.6'))
+    W_KHO = float(os.environ.get('WKHO', '1.2'))
+    kho = [bool(re.match(r"\s*\[[๐-๙]+\]", X[a:b])) for a, b in pieces]
+    ppara = [x['i'].split(':')[1].endswith('.1') or bool(re.search(r"\.1$|^\d+$", x['i'].split(':')[1])) for x in P]
+
+    def cost(i, j):
+        d = abs(tmid[i] - pmid[j])
+        if d > BAND:
+            return None
+        c = W_POS * d
+        th, sk, (sig, sw), addr = tv[i]
+        ph, nm = pv[j]
+        for k in th & ph.keys():
+            c -= ph[k]
+        for k in ph.keys() - th:
+            c += 0.15 * ph[k]
+        bonus = 0.0
+        for s_ in nm:
+            if len(s_) >= 3 and s_ in sk:
+                bonus += 0.8 / df[s_]
+        c -= min(1.6, bonus)
+        cj = codes[j]
+        if sig == 'B' and cj != 'B':
+            c += sw
+        elif sig == 'notB' and cj != 'O':
+            c += sw
+        elif sig == 'O' and cj != 'O':
+            c += sw
+        elif sig == 'N' and cj != 'N':
+            c += sw
+        elif sig == 'S' and cj == 'N':
+            c += sw
+        if addr and len(addr) >= 2 and cj == 'O' and spk_sk[j].startswith(addr):
+            c += 1.2  # ผู้พูดไม่เรียกชื่อตัวเอง
+        if kho[i] and not ppara[j]:
+            c += W_KHO  # ต้นข้อของฉบับหลวง ควรตรงกับต้นย่อหน้าบาลี
+        if pstart[j] and not tstart[i]:
+            c += W_TURN * 0.5
+        if tstart[i] and not pstart[j] and j + 1 < m and pstart[j + 1]:
+            c += W_TURN  # ต้นตาพูดไทยแต่จับกับท่อนท้ายของผู้พูดก่อน ทั้งที่ท่อนถัดไปเปิดคำพูดใหม่
+        return c
+    # DTW: แต่ละชิ้นไทย → ท่อนบาลี j (ไม่ลดลง)
+    prev = [INF] * m
+    back = []
+    for i in range(n):
+        cur = [INF] * m
+        bk = [-1] * m
+        best, barg = INF, -1
+        for j in range(m):
+            if i == 0:
+                cand, carg = 0.0, -1
+            else:
+                if prev[j] < best:
+                    best, barg = prev[j], j
+                cand, carg = best, barg
+            if cand >= INF:
+                continue
+            c = cost(i, j)
+            if c is None:
+                continue
+            cur[j] = cand + c
+            bk[j] = carg
+        if min(cur) >= INF:  # นอกแถบ → ใช้ตำแหน่งใกล้สุด
+            j = min(range(m), key=lambda j: abs(tmid[i] - pmid[j]))
+            base = min(prev) if i else 0.0
+            cur[j] = base + 50
+            bk[j] = prev.index(min(prev)) if i else -1
+        back.append(bk)
+        prev = cur
+    j = prev.index(min(prev))
+    assign = [0] * n
+    for i in range(n - 1, -1, -1):
+        assign[i] = j
+        j = back[i][j]
+        if j < 0 and i > 0:
+            j = 0
+    # ป้ายรายชิ้น (จากท่อนบาลีที่จับคู่)
+    lab0 = [codes[assign[i]] for i in range(n)]
+    # รวมชิ้นเป็น "ตาพูด" ฝั่งไทย: เริ่มตาใหม่ที่ ชิ้นบรรยาย / ชิ้นหลังคำบอกการพูดของผู้บรรยาย / อักษรย่อ / คำเรียก / ต้นข้อ
+    turns = []
+    for i, (a, b) in enumerate(pieces):
+        t = X[a:b].strip()
+        sig = tv[i][2][0]
+        new = (i == 0 or sig in ('N', 'notB', 'B', 'O', 'S') or tv[i - 1][2][0] == 'N' or ABBR.match(t + ' ') or VOC_START.match(t)
+               or t.startswith('[') or X[pieces[i - 1][1]:a].count('\n'))
+        if new:
+            turns.append([i])
+        else:
+            turns[-1].append(i)
+    out = [None] * n
+    for tr in turns:
+        L = {}
+        for i in tr:
+            w = pieces[i][1] - pieces[i][0]
+            L[lab0[i]] = L.get(lab0[i], 0) + w
+        tot = sum(L.values())
+        best = max(L, key=L.get)
+        frac = L[best] / tot
+        first = X[pieces[tr[0]][0]:pieces[tr[0]][1]].strip()
+        sig = tv[tr[0]][2][0]
+        lab, conf = best, 'ok'
+        if frac < 0.75:
+            lab, conf = '?', 'mixed'
+        if sig == 'B' and best != 'B':
+            lab, conf = '?', 'conflict'
+        if sig in ('notB', 'O') and best == 'B':
+            lab, conf = '?', 'conflict'
+        if (sig == 'N' and best != 'N') or (sig in ('S', 'notB') and best == 'N'):
+            lab, conf = '?', 'conflict'
+        for i in tr:
+            a, b = pieces[i]
+            out[i] = [a, b, lab, P[assign[i]]['i'], conf]
+    # หัวข้อของฉบับหลวง (บรรทัดสั้นที่ไม่จบประโยค) และเส้นคั่น
+    for i, (a, b) in enumerate(pieces):
+        t = X[a:b].strip()
+        endl = b >= len(X) or X[b:b + 2].lstrip(' ')[:1] in ('\n', '')
+        if re.fullmatch(r"_+", t) or (endl and len(t) <= 50 and not re.search(r"[.?!ฯ]\s*$|ว่า$|\.\.\.|…|^\[", t)
+                                       and not ABBR.match(t + ' ')):
+            out[i][2], out[i][4] = 'H', 'head'
+    return out
+
+
+def main():
+    data = sys.argv[1]
+    ids = sys.argv[2:]
+    I = {m['id']: m for m in json.load(open(f'{data}/mn-index.json'))}
+    for sid in ids:
+        m = I[sid]
+        v, us = m['th']
+        T = json.load(open(f'{data}/th-v{v:02d}.json'))
+        X = T[us[0]]['x']
+        segs = [s for s in json.load(open(f'{data}/mn-{m["g"]}.json')) if s['id'] == sid][0]['segs']
+        res = align(segs, X)
+        print('=' * 20, sid, m.get('tt'))
+        for a, b, lab, pi, conf in res:
+            t = X[a:b].replace('\n', ' ')
+            print(f"{lab} {pi:12} {conf[:4]:4} | {t[:110]}")
+
+
+if __name__ == '__main__':
+    main()
+
+
+# ---------------- ขั้นจับคู่ระดับข้อ (ต้นข้อฉบับหลวง ↔ ย่อหน้าบาลี) ก่อนจับคู่รายชิ้น ----------------
+def _para_key(i):
+    b = i.split(':')[1]
+    return b.rsplit('.', 1)[0] if '.' in b else b
+
+
+def align_blocks(segs, X):
+    """แบ่งไทยเป็น 'ข้อ' และบาลีเป็น 'ย่อหน้า' แล้วจับคู่แบบ Gale–Church (1:1, 1:2, 2:1, 1:3, 3:1, 0:1, 1:0)
+    คืน [(ช่วงไทย a,b), [ท่อนบาลี]] ตามลำดับ"""
+    P = [x for x in segs if x['s'] != 'H' and not x['i'].split(':')[1].startswith('0.')]
+    paras = []
+    for x in P:
+        k = _para_key(x['i'])
+        if not paras or paras[-1][0] != k:
+            paras.append([k, []])
+        paras[-1][1].append(x)
+    cuts = [0] + [m.start() + 1 for m in re.finditer(r"\n(?=\[[๐-๙]+\])", X)]
+    blocks = [(cuts[i], cuts[i + 1] if i + 1 < len(cuts) else len(X)) for i in range(len(cuts))]
+    blocks = [bk for bk in blocks if X[bk[0]:bk[1]].strip()]
+    nT, nP = len(blocks), len(paras)
+    if nT < 2 or nP < 2:
+        return [((0, len(X)), P)]
+    TL = [max(1, b - a) for a, b in blocks]
+    PL = [max(1, sum(len(x['p']) for x in p[1])) for p in paras]
+    r = sum(TL) / sum(PL)
+    # คำบาลีทับศัพท์ (โครงพยัญชนะ) ต่อย่อหน้า
+    pw = []
+    for p in paras:
+        ws = set()
+        for x in p[1]:
+            for w in re.findall(r"[a-zāīūṭḍṇñṅḷṁ]{6,}", x['p'].lower()):
+                k_ = dedup(skel_r(w))
+                if len(k_) >= 4:
+                    ws.add(k_)
+        pw.append(ws)
+    df = Counter(k_ for ws in pw for k_ in ws)
+    tsk = [dedup(skel_t(X[a:b])) for a, b in blocks]
+    cT = [0]
+    for v in TL:
+        cT.append(cT[-1] + v)
+    cP = [0]
+    for v in PL:
+        cP.append(cP[-1] + v)
+
+    def anchor(ti0, ti1, pj0, pj1):
+        sk = ''.join(tsk[ti0:ti1])
+        s_ = 0.0
+        for j in range(pj0, pj1):
+            for k_ in pw[j]:
+                if df[k_] <= 3 and k_ in sk:
+                    s_ += 1.0 / df[k_]
+        return min(2.5, s_)
+
+    def cost(ti0, ti1, pj0, pj1):
+        t = cT[ti1] - cT[ti0]
+        p = (cP[pj1] - cP[pj0]) * r
+        if t == 0 or p == 0:
+            return 2.2
+        c = abs(math.log(t / p)) * 1.6
+        # ตำแหน่งรวม (กันลอย)
+        c += 6.0 * abs(cT[ti1] / cT[-1] - cP[pj1] / cP[-1])
+        c -= 0.7 * anchor(ti0, ti1, pj0, pj1)
+        c += {1: 0, 2: 0.5, 3: 1.2}[max(ti1 - ti0, pj1 - pj0)]
+        return c
+    INF = 1e18
+    dp = [[INF] * (nP + 1) for _ in range(nT + 1)]
+    bk = [[None] * (nP + 1) for _ in range(nT + 1)]
+    dp[0][0] = 0
+    moves = [(1, 1), (1, 2), (2, 1), (1, 3), (3, 1), (0, 1), (1, 0)]
+    for i in range(nT + 1):
+        for j in range(nP + 1):
+            if dp[i][j] >= INF:
+                continue
+            for di, dj in moves:
+                ni, nj = i + di, j + dj
+                if ni > nT or nj > nP:
+                    continue
+                if di == 0 or dj == 0:
+                    c = 2.2
+                else:
+                    c = cost(i, ni, j, nj)
+                v = dp[i][j] + c
+                if v < dp[ni][nj]:
+                    dp[ni][nj] = v
+                    bk[ni][nj] = (i, j)
+    out = []
+    i, j = nT, nP
+    path = []
+    while (i, j) != (0, 0):
+        pi_, pj_ = bk[i][j]
+        path.append((pi_, i, pj_, j))
+        i, j = pi_, pj_
+    path.reverse()
+    pend = []  # ย่อหน้าบาลีที่ไม่มีไทย → ผนวกเข้ากับกลุ่มถัดไป
+    for ti0, ti1, pj0, pj1 in path:
+        segs_ = [x for p in paras[pj0:pj1] for x in p[1]]
+        if ti1 == ti0:
+            pend += segs_
+            continue
+        a, b = blocks[ti0][0], blocks[ti1 - 1][1]
+        if not segs_ and out:
+            out[-1] = ((out[-1][0][0], b), out[-1][1])
+            continue
+        out.append(((a, b), pend + segs_))
+        pend = []
+    if pend and out:
+        out[-1] = (out[-1][0], out[-1][1] + pend)
+    return out
+
+
+def align2(segs, X):
+    """จับคู่สองขั้น: ข้อ ↔ ย่อหน้า แล้วรายชิ้นภายในแต่ละคู่"""
+    res = []
+    for (a, b), ps in align_blocks(segs, X):
+        if not ps:
+            continue
+        sub = align(ps, X[a:b])
+        for r_ in sub:
+            r_[0] += a
+            r_[1] += a
+        res.extend(sub)
+    return res

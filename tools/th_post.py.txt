@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""ขั้นสุดท้ายของสีผู้พูดไทย (ทุกนิกาย) — รันหลัง spk_merge.py / kn_spk.py ทุกครั้ง
+P1 ช่วงบรรยาย (N) ที่ขึ้นประโยคใหม่ด้วย "ดูกรภิกษุ(ทั้งหลาย)" (ไม่ใช่ "…ตรัสเรียกภิกษุทั้งหลายว่า ดูกรภิกษุทั้งหลาย") ในหน่วยที่เป็นพระดำรัส ≥30%
+   → พระดำรัสถึงจุดจบประโยค (ฯ ขึ้นบรรทัด หรือ [ข้อ])  เช่น sn47.20 "ดูกรภิกษุทั้งหลาย เธอทั้งหลายพึงศึกษาอย่างนี้แล"
+P3 บทสนทนาที่ใช้อักษรย่อผู้พูดต้นบรรทัด "ภ." (พระผู้มีพระภาค) กับอักษรของผู้ทูล (เช่น sn12.17 "ก.") ในหน่วยที่ไม่มี "พ." และ "อา." → ภ. = พระดำรัส อักษรอื่น = ผู้อื่น
+P2 วลีปิดของผู้รวบรวม "ครั้นพระผู้มีพระภาค…ได้ตรัส…จบลงแล้ว" ที่ติดสีพระดำรัส → ผู้รวบรวม  (เช่น อังคุตตร ทุกนิบาต ข้อ [๒๘๐])
+OVR th_overrides.json: [sutta, ข้อความต้น, ข้อความท้าย, ป้าย, (จุดเริ่มค้น)] แก้เฉพาะจุดที่กฎทั่วไปไม่ครอบ
+ใช้: th_post.py <data dir> [--write]"""
+import json, sys, re, os, collections
+D = sys.argv[1]; WRITE = '--write' in sys.argv
+OVF = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'th_overrides.json')
+stat = collections.Counter(); log = []
+def lab_of(sp, n):
+    lab = ['N'] * n
+    for a, b, l in sp:
+        for q in range(a, min(b, n)): lab[q] = l
+    return lab
+def spans(lab):
+    out = []
+    for q, l in enumerate(lab):
+        if out and out[-1][2] == l: out[-1][1] = q + 1
+        else: out.append([q, q + 1, l])
+    return out
+OV = [o for o in (json.load(open(OVF)) if os.path.exists(OVF) else []) if isinstance(o, list)]
+used = set()
+for v in range(9, 26):
+    TH = json.load(open(f'{D}/th-v{v:02d}.json')); SP = json.load(open(f'{D}/spk-v{v:02d}.json')); ch = False
+    for u, U in enumerate(TH):
+        if str(u) not in SP: continue
+        X = U['x']; n = len(X); lab = lab_of(SP[str(u)], n); before = lab[:]
+        nb = sum(1 for q in range(n) if lab[q] == 'B' and X[q].strip()); nt = sum(1 for q in range(n) if X[q].strip()) or 1
+        if nb / nt >= 0.3:
+            for m in re.finditer(r"(?:\.\.\.\s*)?ดูกรภิกษุ(?:ทั้งหลาย)?(?!ณี)", X):
+                a = m.start()
+                if lab[a] != 'N' or re.search(r"ว่า\s*$", X[max(0, a - 6):a]): continue
+                pa = a - 1
+                while pa >= 0 and X[pa].isspace(): pa -= 1
+                if not (pa < 0 or X[pa] in 'ฯ.]\n?' or lab[pa] == 'B'): continue
+                e = re.search(r"ฯ|\n|\[|ครั้งนั้น|ลำดับนั้น|ครั้นแล้ว", X[a + 5:a + 600]); b = a + 5 + e.start() if e else min(n, a + 600)
+                if any(lab[q] in ('O', 'U') for q in range(a, b)): continue
+                for q in range(a, b):
+                    if lab[q] == 'N': lab[q] = 'B'
+                stat['P1'] += 1; log.append(('P1', U['sc'][0], X[a:b][:60]))
+        # P3 บทสนทนาแบบอักษรย่อผู้พูดต้นบรรทัด ("ภ. …" = พระผู้มีพระภาค, "ก. …" = ผู้ทูล) ในหน่วยที่ไม่มี "พ." และไม่มี "อา."
+        MK = list(re.finditer(r"(?:^|\n)[ \t]*([ก-ฮ]{1,2})\.[ \t]", X))
+        cnt = collections.Counter(m.group(1) for m in MK)
+        if cnt['ภ'] >= 2 and 'พ' not in cnt and 'อา' not in cnt and any(c != 'ภ' and k >= 2 for c, k in cnt.items()) \
+                and any(re.match(r"\s*(ดูกร|อย่ากล่าว)", X[m.end():m.end() + 20]) for m in MK if m.group(1) == 'ภ'):
+            for j, m in enumerate(MK):
+                a = m.start(1); e = MK[j + 1].start() if j + 1 < len(MK) else n
+                nl = X.find('\n', m.end()); b = min(e, nl if nl >= 0 else n)
+                e2 = re.search(r"\[|ครั้งนั้น|ลำดับนั้น", X[m.end():b]); b = m.end() + e2.start() if e2 else b
+                L = 'B' if m.group(1) == 'ภ' else 'O'
+                if any(lab[q] != L for q in range(a, b) if X[q].strip()):
+                    for q in range(a, b): lab[q] = L
+                    stat['P3'] += 1; log.append(('P3', U['sc'][0], L, X[a:b][:50]))
+        for m in re.finditer(r"ครั้นพระผู้มีพระภาค[^ฯ\n]{0,30}?ตรัส[^ฯ\n]{0,30}?(?:จบลง)?แล้ว", X):
+            if any(lab[q] == 'B' for q in range(m.start(), m.end())):
+                for q in range(m.start(), m.end()): lab[q] = 'N'
+                stat['P2'] += 1; log.append(('P2', U['sc'][0], m.group(0)[:60]))
+        for k, o in enumerate(OV):
+            sid, t0, t1, l = o[:4]; anc = o[4] if len(o) > 4 else None
+            if sid not in U['sc']: continue
+            s0 = X.find(anc) if anc else 0
+            a = X.find(t0, max(s0, 0)) if s0 >= 0 else -1
+            b = X.find(t1, a) if a >= 0 else -1
+            if a < 0 or b < 0: continue
+            used.add(k); b += len(t1)
+            for q in range(a, b): lab[q] = l
+            stat['OVR'] += 1
+        if lab != before: SP[str(u)] = spans(lab); ch = True
+    if ch and WRITE: json.dump(SP, open(f'{D}/spk-v{v:02d}.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+for k, o in enumerate(OV):
+    if k not in used: print('override not found:', o)
+for x in log[:200]: print(*x)
+print(dict(stat), 'written' if WRITE else '(report)')

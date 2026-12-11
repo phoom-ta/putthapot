@@ -1,0 +1,30 @@
+"""รายการจุดน่าสงสัยของป้ายผู้พูดบาลี (ให้คนตรวจเฉพาะจุดเหล่านี้ แทนการอ่านทั้งนิกาย)
+กฎ S1: ข้อความระดับบน (นอกคำพูดซ้อน ‘…’ ซึ่งนับต่อข้ามท่อน) ที่ติดป้าย B แต่มีคำเรียก āvuso / bhante / mārisa / bhadante — พระพุทธเจ้าไม่ใช้เรียกผู้ฟัง
+ใช้: suspect.py <nikāya…> [--all]"""
+import json,glob,re,sys,collections,os
+OK=set(open('build/suspect_ok.txt').read().split()) if os.path.exists('build/suspect_ok.txt') and '--raw' not in sys.argv else set()  # ตรวจแล้วว่าไม่ผิด (คำเล่าซ้อน/ประธานคือพระผู้มีพระภาคที่ละไว้)
+VOC=re.compile(r'(?:\b|ā|a)(?:āvuso|vuso)\b|\b(?:bhante|mārisa|bhadante)\b',re.I)
+out=collections.defaultdict(list)
+def top(p,depth):
+    """คืนข้อความระดับบน (depth 0 ในเครื่องหมาย “”) และ depth ซ้อนที่เหลือ"""
+    buf=[]
+    for ch in p:
+        if ch=='‘': depth+=1
+        elif ch=='’' and depth>0: depth-=1
+        elif ch=='“': depth=0
+        elif depth==0: buf.append(ch)
+    return ''.join(buf),depth
+for nk in [a for a in sys.argv[1:] if not a.startswith('--')]:
+    for f in sorted(glob.glob(f'site/data/{nk}-*.json')):
+        if f.endswith('index.json'): continue
+        for su in json.load(open(f)):
+            depth=0
+            for s in su['segs']:
+                body,depth=top(s['p'],depth)
+                if s['p'].rstrip().endswith('”ti.') or s['p'].rstrip().endswith('”ti'): pass
+                if s['s']=='B' and VOC.search(body):
+                    out[nk].append((s['i'],s['p'][:90])) if s['i'] not in OK else None
+for nk,v in out.items():
+    print(nk,len(v))
+    if '--all' in sys.argv:
+        for i,p in v: print(' ',i,p)

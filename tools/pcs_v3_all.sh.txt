@@ -1,0 +1,8 @@
+set -e
+python3 -I build/pcs_v3_r1.py snote-pcs-v2.json t1.json
+python3 -I build/pcs_v3_r2.py t1.json t2.json
+python3 -I build/pcs_v3_fmt1.py t2.json t3.json
+python3 -I build/pcs_v3_fmt2.py t3.json t4.json
+python3 -I build/pcs_v3_r3.py t4.json t5.json
+python3 -I build/pcs_v3_r4.py t5.json snote-pcs-v3.json
+python3 -I build/sn3_check.py snote-pcs-v3.json site/data

@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""แบ่งสูตรยาวเป็นตอนตามหัวข้อของฉบับบาลี (Mahāsaṅgīti) แล้วหาจุดเริ่มของแต่ละตอนในข้อความฉบับหลวง
+สัญญาณ: (1) สัดส่วนตำแหน่ง (ความยาวบาลีสะสม เทียบความยาวไทยสะสม) (2) ชื่อเฉพาะ (ถอดเป็นโครงพยัญชนะ) (3) ลำดับต้องเรียงกัน
+ใช้: python3 -I sections.py <prefix เช่น dn> <data dir> <sutta id ...|all>
+ผลลัพธ์: เพิ่ม 'sec' ลงใน {prefix}-index.json — [{i: รหัสท่อนหัวข้อ, hp: หัวข้อบาลี, he: หัวข้ออังกฤษ, p: ลำดับย่อหน้าไทยที่เริ่ม, k: เลขข้อของย่อหน้านั้น, b: % ท่อนพระดำรัส, w: ผู้พูดหลักอื่น}]
+"""
+import json, re, sys, unicodedata
+from collections import Counter
+
+TH2R = {'ก': 'k', 'ข': 'k', 'ค': 'k', 'ฆ': 'k', 'ง': 'n', 'จ': 'c', 'ฉ': 'c', 'ช': 'c', 'ซ': 's', 'ฌ': 'c', 'ญ': 'n',
+        'ฎ': 't', 'ฏ': 't', 'ฐ': 't', 'ฑ': 't', 'ฒ': 't', 'ณ': 'n', 'ด': 't', 'ต': 't', 'ถ': 't', 'ท': 't', 'ธ': 't',
+        'น': 'n', 'บ': 'p', 'ป': 'p', 'ผ': 'p', 'พ': 'p', 'ภ': 'p', 'ม': 'm', 'ย': 'y', 'ร': '',
+        'ล': 'l', 'ว': 'v', 'ศ': 's', 'ษ': 's', 'ส': 's', 'ฬ': 'l', 'ฤ': 'r', 'ำ': 'm', 'ํ': 'm'}
+STOP = {'Buddha', 'Blessed', 'One', 'Realized', 'The', 'Then', 'Mendicants', 'Sir', 'Reverend', 'Venerable', 'Great',
+        'King', 'Ānanda', 'Sāvatthī', 'Gotama', 'Holy', 'Teacher', 'When', 'What', 'And', 'But', 'This', 'That', 'So',
+        'If', 'For', 'In', 'At', 'Now', 'They', 'He', 'She', 'It', 'I', 'We', 'You', 'Why', 'How', 'There', 'Yes', 'No',
+        'Good', 'Well', 'Suppose', 'Furthermore', 'Take', 'Such', 'These', 'Those', 'Brahmā', 'Dhamma', 'Saṅgha'}
+
+
+def fold(s):
+    return ''.join(c for c in unicodedata.normalize('NFD', s) if not unicodedata.combining(c)).lower()
+
+
+def skel_r(name):
+    t = fold(name)
+    t = re.sub(r"[^a-z]", '', t)
+    t = re.sub(r"[aeiouhr]", '', t)
+    t = t.translate(str.maketrans('bdgj', 'ptkc'))
+    return t
+
+
+def skel_t(text):
+    return ''.join(TH2R.get(c, '') for c in text)
+
+
+def dedup(sk):
+    return re.sub(r"(.)\1", r"\1", sk)
+
+
+def names_in(text):
+    ws = re.findall(r"\b([A-ZĀĪŪṬḌṆÑṄḶṀ][\wāīūṭḍṇñṅḷṁ’]+)", text)
+    out = []
+    for w in ws:
+        w = w.replace('’s', '').rstrip('’')
+        if w in STOP or len(w) < 4:
+            continue
+        sk = skel_r(w)
+        if len(sk) >= 3:
+            out.append((w, sk))
+    return out
+
+
+import os
+OVR = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sec_overrides.json'))) if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sec_overrides.json')) else {}
+
+
+TTL = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sec_titles_th.json'))) if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sec_titles_th.json')) else {}
+
+
+def run(pre, data, ids):
+    index = json.load(open(f'{data}/{pre}-index.json'))
+    byid = {s['id']: s for s in index}
+    thcache = {}
+    report = []
+    for sid in ids:
+        s = byid[sid]
+        if 'th' not in s:
+            continue
+        v = s['th'][0]
+        if v not in thcache:
+            thcache[v] = json.load(open(f'{data}/th-v{v:02d}.json'))
+        unit = thcache[v][s['th'][1][0]]
+        segs = json.load(open(f'{data}/{pre}-{s["g"]}.json'))
+        segs = [x for x in segs if x['id'] == sid][0]['segs']
+        # ตอนตามหัวข้อบาลี (ไม่รวมหัวเรื่องสูตร :0.x)
+        secs = []
+        for x in segs:
+            b = x['i'].split(':')[1]
+            if b.startswith('0.'):
+                continue
+            if x['s'] == 'H':
+                secs.append({'i': x['i'], 'hp': re.sub(r"^\d+\.\s*", '', x['p']).strip(), 'he': re.sub(r"^\d+\.\s*", '', x['e']).strip(), 'segs': []})
+            else:
+                if not secs:
+                    secs.append({'i': x['i'], 'hp': '', 'he': '', 'segs': []})
+                secs[-1]['segs'].append(x)
+        if len(secs) < 2:
+            continue
+        # ตำแหน่งสัดส่วนของตอนบาลี
+        plen = [sum(len(x['p']) for x in sc['segs']) for sc in secs]
+        tot = sum(plen) or 1
+        f = []
+        acc = 0
+        for L in plen:
+            f.append(acc / tot)
+            acc += L
+        X = unit['x']
+        T = len(X) or 1
+        # จุดตัดที่เป็นไปได้ในไทย: ต้นย่อหน้า และคำขึ้นเหตุการณ์ใหม่
+        cands = {0}
+        for m in re.finditer(r"\n", X):
+            cands.add(m.end())
+        for m in re.finditer(r"(?:(?<=[\sฯ\.])|^)(?:ก็สมัยนั้น|สมัยนั้น|ครั้งนั้นแล|ครั้งนั้น|ลำดับนั้น|ครั้นแล้ว|ดูกรอานนท์|ข้าแต่พระองค์ผู้เจริญ)", X):
+            cands.add(m.start())
+        cands = sorted(cands)
+        C = len(cands)
+        gpos = [c / T for c in cands]
+        sk_all = skel_t(X)
+        # แผนที่ตำแหน่งตัวอักษร -> ตำแหน่งในโครงพยัญชนะ
+        cum = [0] * (T + 1)
+        for i, ch in enumerate(X):
+            cum[i + 1] = cum[i] + len(TH2R.get(ch, ''))
+        sec_names = []
+        for sc in secs:
+            text = ' '.join(x['e'] for x in sc['segs'])
+            head = ' '.join(x['e'] for x in sc['segs'][:max(3, len(sc['segs']) // 3)])
+            sec_names.append((set(names_in(head)), set(names_in(text))))
+        df = Counter()
+        for h, a_ in sec_names:
+            for n in a_:
+                df[n[1]] += 1
+        # คำบาลียาวที่หายากในสูตร (ชื่อเฉพาะและศัพท์ธรรม) จากต้นตอน
+        def pwords(segs_):
+            ws = set()
+            for x in segs_:
+                for w in re.findall(r"[a-zāīūṭḍṇñṅḷṁ]{6,}", x['p'].lower()):
+                    sk = skel_r(w)
+                    sk = re.sub(r"(.)\1", r"\1", sk)
+                    if len(sk) >= 4:
+                        ws.add((w, sk))
+            return ws
+        pall = [pwords(sc['segs']) for sc in secs]
+        dfp = Counter()
+        for ws in pall:
+            for w, sk in ws:
+                dfp[sk] += 1
+        useful = []
+        for j in range(len(secs)):
+            u = {}
+            for w, sk in sec_names[j][0]:
+                if df[sk] <= max(2, len(secs) // 4) and not (j > 0 and any(sk == n[1] for n in sec_names[j - 1][1])):
+                    u[sk] = w
+            for w, sk in pwords(secs[j]['segs'][:4]):
+                if dfp[sk] <= 2 and not (j > 0 and any(sk == n[1] for n in pall[j - 1])):
+                    u.setdefault(sk, w)
+            useful.append([(w, sk) for sk, w in u.items()])
+        W = 500
+        def otype_p(sc):
+            p0 = ' '.join(x['p'] for x in sc['segs'][:2]).lower()
+            if p0.startswith('tena kho pana samayena') or p0.startswith('tena kho samayena'):
+                return 'S'
+            if p0.startswith('atha kho') or p0.startswith('atha '):
+                return 'A'
+            if 'bhante' in p0[:60]:
+                return 'H'
+            if 'ānanda' in p0[:60]:
+                return 'V'
+            return None
+        def otype_t(c):
+            t = X[c:c + 30]
+            if re.match(r"(\[[๐-๙]+\]\s*)?(ก็สมัยนั้น|สมัยนั้น)", t):
+                return 'S'
+            if re.match(r"(\[[๐-๙]+\]\s*)?(ครั้งนั้น|ลำดับนั้น)", t):
+                return 'A'
+            if re.match(r"(\[[๐-๙]+\]\s*)?ข้าแต่", t):
+                return 'H'
+            if re.match(r"(\[[๐-๙]+\]\s*)?ดูกรอานนท์", t):
+                return 'V'
+            return None
+        ptypes = [otype_p(sc) for sc in secs]
+        ttypes = [otype_t(c) for c in cands]
+        def bonus(j, ci):
+            c = cands[ci]
+            after = dedup(sk_all[cum[c]:cum[min(T, c + W)]])
+            before = dedup(sk_all[cum[max(0, c - W)]:cum[c]])
+            got = [w for w, sk in useful[j] if sk in after and sk not in before]
+            tb = 0.015 if ptypes[j] and ptypes[j] == ttypes[ci] else 0
+            return min(0.08, 0.025 * len(got)) + tb, got
+        m = len(secs)
+        INF = float('inf')
+        dp = [[INF] * C for _ in range(m)]
+        bk = [[-1] * C for _ in range(m)]
+        bon = {}
+        for j in range(m):
+            for ci in range(C):
+                bv, got = bonus(j, ci)
+                bon[(j, ci)] = got
+                cost = abs(gpos[ci] - f[j]) - bv
+                if j == 0:
+                    dp[j][ci] = (0 if ci == 0 else INF) if True else cost
+                    continue
+                best, arg = INF, -1
+                for pj in range(ci):
+                    if dp[j - 1][pj] < best:
+                        best, arg = dp[j - 1][pj], pj
+                if arg >= 0:
+                    dp[j][ci] = best + cost
+                    bk[j][ci] = arg
+        # ย้อนรอย
+        ci = min(range(C), key=lambda c: dp[m - 1][c])
+        picks = [0] * m
+        for j in range(m - 1, -1, -1):
+            picks[j] = ci
+            ci = bk[j][ci] if j > 0 else ci
+        # จุดตัดที่ตรวจด้วยตาแล้ว (ข้อความไทยต้นตอน ค้นแบบไม่สนช่องว่าง)
+        ov = OVR.get(sid, {})
+        nX, nmap = '', []
+        for i_, ch in enumerate(X):
+            if ch in ' \n':
+                continue
+            nX += ch
+            nmap.append(i_)
+        fixed = {}
+        for js, val in ov.items():
+            if js.startswith('_'):
+                continue
+            ph, nth, backtrack = val
+            hits = [m.start() for m in re.finditer(re.escape(ph.replace(' ', '')), nX)]
+            if len(hits) > nth:
+                pos = nmap[hits[nth]]
+                if isinstance(backtrack, str):
+                    back_i = X.rfind(backtrack, max(0, pos - 60), pos + 1)
+                    if back_i >= 0:
+                        pos = back_i
+                elif backtrack:
+                    prevc = [c for c in cands if c <= pos and pos - c <= 260]
+                    if prevc:
+                        pos = prevc[-1]
+                fixed[int(js)] = pos
+        starts = []
+        for j, ci in enumerate(picks):
+            if j in fixed:
+                starts.append((fixed[j], 'checked'))
+                continue
+            got = bon.get((j, ci), [])
+            starts.append((cands[ci], ('name:' + ','.join(got)) if got else 'pos'))
+        # รักษาลำดับ
+        for j in range(1, len(starts)):
+            if starts[j][0] < starts[j - 1][0]:
+                starts[j] = (starts[j - 1][0], starts[j][1])
+        out = []
+        for sc, (st, how) in zip(secs, starts):
+            n = len(sc['segs']) or 1
+            b = round(100 * sum(1 for x in sc['segs'] if x['s'] == 'B') / n)
+            others = Counter(x['s'] for x in sc['segs'] if x['s'] not in ('B', 'N', 'H'))
+            ks = re.findall(r"\[([๐-๙]+)\]", X[:st + 12])
+            k = int(''.join(str('๐๑๒๓๔๕๖๗๘๙'.index(c)) for c in ks[-1])) if ks else None
+            out.append({'i': sc['i'], 'h': TTL.get(sc['i'], ''), 'hp': sc['hp'], 'he': sc['he'], 'c': st, 'k': k, 'b': b,
+                        'w': [o for o, _ in others.most_common(2)], 'how': how})
+        s['sec'] = out
+        s['secv'] = bool(ov.get('_verified'))
+        report.append((sid, len(out), sum(1 for o in out if o['how'].startswith('name'))))
+    json.dump(index, open(f'{data}/{pre}-index.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+    return report, byid, thcache
+
+
+if __name__ == '__main__':
+    pre, data = sys.argv[1], sys.argv[2]
+    ids = sys.argv[3:]
+    if ids == ['all']:
+        ids = [s['id'] for s in json.load(open(f'{data}/{pre}-index.json'))]
+    rep, byid, thc = run(pre, data, ids)
+    for r in rep:
+        print('%s: %d ตอน, ใช้ชื่อเฉพาะ %d' % r)

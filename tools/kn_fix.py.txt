@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""ปรับป้ายผู้พูดของขุททกนิกาย (Dhp, Ud, Iti, Snp) ตามกรอบของแต่ละคัมภีร์
+- Iti: กรอบ "vuttañhetaṁ bhagavatā … ayampi attho vutto bhagavatā" บอกในตัวบทว่าพระผู้มีพระภาคตรัส → เนื้อหา (ร้อยแก้ว+คาถา) = B
+- Ud: คาถาอุทานหลัง "imaṁ udānaṁ udānesi" = B
+- Dhp และคาถาใน Snp ที่ไม่มีกรอบบอกผู้กล่าว → 'ไม่ระบุผู้กล่าวในตัวบท' (ไม่ใช่ระดับ A)
+ใช้: python3 -I kn_fix.py out_kn
+"""
+import json, re, sys, os
+UNATTR = 'ไม่ระบุผู้กล่าวในตัวบท'
+KNOWN = {'Dhaniya', 'Hemavata', 'Sātāgira', 'Vaṅgīsa', 'Sabhiya', 'Sela', 'Māgha', 'Vāseṭṭha', 'Asita', 'Bāvari', 'Māgaṇḍiya', 'Keṇiya', 'Bhāradvāja', 'Cunda', 'Sakka', 'Nanda', 'Upasīva'}
+END = re.compile(r"^\(?[A-Za-zāīūṁṅñṭḍḷ]+ṁ\.?\)?$|vaggo|uddān|niṭṭhit|samatt|^\(.*\)$|^tassuddānaṁ", re.I)
+FRAME_ITI = re.compile(r"vuttañhetaṁ|etamatthaṁ bhagavā avoca|tatthetaṁ iti vuccati|ayampi attho vutto bhagavatā|iti me sutan|me sutaṁ", re.I)
+d = sys.argv[1]
+idx = json.load(open(os.path.join(d, 'kn-index.json')))
+byid = {m['id']: m for m in idx}
+for g in ('dhp', 'iti', 'ud', 'snp'):
+    f = os.path.join(d, f'kn-{g}.json')
+    data = json.load(open(f))
+    for su in data:
+        S = [s for s in su['segs'] if s['s'] != 'H']
+        if g == 'dhp':
+            for s in S:
+                if not END.search(s['p'].strip()):
+                    s['s'], s['l'] = UNATTR, ''
+        elif g == 'iti':
+            for s in S:
+                p = s['p'].strip()
+                if FRAME_ITI.search(p) or END.search(p):
+                    s['s'], s['l'] = 'N', ''
+                else:
+                    s['s'], s['l'] = 'B', 'A'
+        elif g == 'ud':
+            on = False
+            for s in S:
+                p = s['p'].strip()
+                if 'udānaṁ udānesi' in p:
+                    on = True
+                    continue
+                if on and not END.search(p) and s['s'] in ('N',) :
+                    s['s'], s['l'] = 'B', 'A'
+        elif g == 'snp':
+            # (ก) บล็อกคำพูดบาลีที่เป็นคำขอให้ตอบ และไม่มี (iti bhagavā) → ผู้ถาม ไม่ใช่พระพุทธเจ้า
+            blocks, cur, depth = [], [], 0
+            for s in S:
+                cur.append(s)
+                for ch in s['p']:
+                    if ch == '“':
+                        depth += 1
+                    elif ch == '”':
+                        depth = max(0, depth - 1)
+                if depth == 0:
+                    blocks.append(cur)
+                    cur = []
+            if cur:
+                blocks.append(cur)
+            Q = re.compile(r"\bgotama\b|\bgotamaṁ\b|pabrūhi|\bbrūhi\b|pucchito|pucchāmi|akkhāhi|\bbrūsi\b|vadehi|\bsakka\b|\bmārisa\b|bhagavā\b(?!\))", re.I)
+            for bl in blocks:
+                if not any(x['s'] == 'B' for x in bl):
+                    continue
+                txt = ' '.join(x['p'] for x in bl)
+                if re.search(r"\((?:[^)]*)bhagavā\)", txt):
+                    continue
+                if Q.search(txt.replace('(', ' ').lower()):
+                    for x in bl:
+                        if x['s'] == 'B':
+                            x['s'], x['l'] = 'ผู้ถาม (ไม่ระบุชื่อในตัวบท)', ''
+            # (ข) คาถาที่ไม่มีกรอบบอกผู้กล่าวเลย → ไม่ระบุ
+            S = [s for s in su['segs'] if s['s'] != 'H']
+            JUNK = {'N', 'listeners', '?', 'unknown (no Buddha in scene)'}
+            nb = sum(1 for s in S if s['s'] == 'B')
+            oth = [s['s'] for s in S if s['s'] not in ('B', 'N') and not (len(s['s'].split()) <= 1 and s['s'][:1].isupper() and s['s'] not in KNOWN) and s['s'] not in JUNK and not s['s'].startswith(('the brahmin stands', 'That’s', 'ผู้ถาม'))]
+            prose = any(re.search(r"\bevaṁ me sutaṁ|atha kho|ekaṁ samayaṁ", s['p'].lower()) for s in S)
+            if not oth and nb <= max(2, len(S) // 10) and not prose:
+                for s in S:
+                    if s['s'] != 'B' and not END.search(s['p'].strip()) and not (s['s'] == 'N' and re.match(r"^\(.*\)$", s['p'].strip())):
+                        s['s'], s['l'] = UNATTR, ''
+        m = byid[su['id']]
+        heads = [x for x in su['segs'] if x['i'].split(':')[1].startswith('0.')]
+        if heads and g in ('iti', 'ud', 'snp'):
+            m['tp'] = heads[-1]['p'].strip()
+            m['te'] = heads[-1]['e'].strip()
+        m['n'] = len([s for s in su['segs'] if s['s'] != 'H'])
+        m['b'] = len([s for s in su['segs'] if s['s'] == 'B'])
+        m['o'] = sorted({s['s'] for s in su['segs'] if s['s'] not in ('B', 'N', 'H')})[:6]
+        m['u'] = sum(1 for s in su['segs'] if s['s'] == UNATTR)
+    json.dump(data, open(f, 'w'), ensure_ascii=False, separators=(',', ':'))
+idx = [m for m in idx if m['g'] != 'kp']
+json.dump(idx, open(os.path.join(d, 'kn-index.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
+from collections import Counter
+for g in ('dhp', 'ud', 'iti', 'snp'):
+    L = [m for m in idx if m['g'] == g]
+    print(g, len(L), 'B segs', sum(m['b'] for m in L), 'unattributed segs', sum(m['u'] for m in L), 'of', sum(m['n'] for m in L))
+print('snp unattributed:', [m['id'] for m in idx if m['g'] == 'snp' and m['u']])

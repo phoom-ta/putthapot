@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""แก้ป้ายผู้พูดฝั่งบาลีรอบหลัง (ใช้เครื่องหมายคำพูดในบาลีเป็นหน่วย)
+หน่วย = ท่อนตั้งแต่ “ เปิดคำพูดระดับบนสุด ถึง ” ที่ปิด
+R1 หน่วยที่ติด B แต่ต้นคำพูด (นอก ‘…’) มีคำเรียกที่พระพุทธเจ้าไม่ใช้กับผู้ฟัง (bhante, bho gotama, bhavaṁ gotamo, ayye, bhaginī)
+   → ไม่ใช่พระพุทธเจ้า ผู้พูด = ผู้ฟังของคำถามก่อนหน้า (listeners ถ้าก่อนหน้าเรียก bhikkhave) หรือผู้พูดอื่นล่าสุด
+R2 หน่วยที่ติดชื่อ X แต่ต้นคำพูดเรียก bho X (เรียกชื่อตัวเอง) → เป็นอีกฝ่าย (ผู้พูดอื่นล่าสุดที่ไม่ใช่ X)
+ใช้: python3 -I tagfix.py <data dir> <prefix ...> [--apply]  — รายงาน/เขียนทับไฟล์บาลีและ index (n,b,o)
+"""
+import json, re, sys, glob, os, unicodedata
+from collections import Counter
+
+NOTB = re.compile(r"\bbhante\b|\bbho gotam|\bbhavaṁ gotam|\bbhoto gotam|\bayye\b|\bbhagini(?:yo)?\b|\bbhante bhagavā\b")
+BHO = re.compile(r"\b(?:bho|ambho)\s+([a-zāīūṭḍṇñṅḷṁ]{4,})")
+
+
+def fold(s):
+    return ''.join(c for c in unicodedata.normalize('NFD', s) if not unicodedata.combining(c)).lower()
+
+
+def units(segs):
+    """คืน [(i0, i1)] ช่วงท่อนของคำพูดระดับบนสุด ตามเครื่องหมาย “ ” ในบาลี"""
+    out, start, depth = [], None, 0
+    for i, x in enumerate(segs):
+        if x['s'] == 'H':
+            continue
+        for ch in x['p']:
+            if ch == '“':
+                if depth == 0:
+                    start = i
+                depth += 1
+            elif ch == '”':
+                depth = max(0, depth - 1)
+                if depth == 0 and start is not None:
+                    out.append((start, i))
+                    start = None
+    return out
+
+
+def head(segs, i0, i1, raw=False):
+    t = ' '.join(segs[k]['p'] for k in range(i0, min(i1, i0 + 1) + 1))
+    t = t[t.index('“') + 1:] if '“' in t else t
+    t = re.sub(r"‘[^’]*’?", ' ', t)
+    return t[:160].lower() if raw else fold(t[:160])
+
+
+
+R11_OTHER = re.compile(r"\b(?:atha kho|assosi kho|evaṁ vutte,|parinibbute bhagavati|ekamantaṁ nisinn\w* kho|tena kho pana samayena|imasmiñca pana|pavattite ca pana|yadā aññāsi|tāsañca|anekānañca|apissu)\s+(?!bhagav)"
+                       r"|\w+(?:assa|ānaṁ|iyā|āya)\s+(?:\w+\s+){0,4}(?:etadahosi|dhammacakkhuṁ udapādi|ahudeva kukkuccaṁ)"
+                       r"|bhagavantaṁ etadavoc|bhagavantaṁ anubandh|saddamanussāvesuṁ|unnādin|samacintesuṁ|dūtaṁ pāhes|āṇāpesuṁ|kathā udapādi|vācaṁ bhāsati|udānaṁ udānesi|^disvānassa etadahosi|^so\s")
+R11_ROLE = r"(?:brāhmaṇī|brāhmaṇ\w*|gahapat\w*|paribbājak\w*|rājā|rañño|devatā\w*|devā|devat\w+|bhikkhū\w*|bhikkhun\w*|mallā|licchav\w*|sakyā|sakk\w*|brahmā|māradhītaro|māṇav\w*|parisā|nigaṇṭh\w*|puriso|devānamind\w*|sahampati|mahārājā|thapatissa|kumār\w*)(?![a-zāīūṭḍṇñṅḷṁ])"
+def r11_name(sent):
+    t = sent.lower()
+    m = re.search(r"\bāyasm(?:ā|ato) ([a-zāīūṭḍṇñṅḷṁ]{3,})", t)
+    if m:
+        n = re.sub(r"(?:assa|ssa)$", 'a', m.group(1)) if m.group(0).startswith('āyasmato') else m.group(1)
+        return 'Venerable ' + n.capitalize()
+    m = re.search(r"((?:[a-zāīūṭḍṇñṅḷṁ]+\s+){0,2}" + R11_ROLE + r")", t)
+    if m:
+        w = m.group(1).split()
+        w = [re.sub(r"ūnaṁ$", 'ū', re.sub(r"issa$", 'i', re.sub(r"assa$", 'a', x))) for x in w if x not in ('saha', 'parinibbānā', 'veyyākaraṇasmiṁ', 'bhaññamāne', 'dhammacakke', 'aññāsi', 'evameva', 'evamevaṁ', 'yadā', 'imasmiñca', 'kho', 'atha', 'pana', 'ca', 'te', 'sā', 'so', 'tesaṁ', 'tassa', 'assosi', 'vutte,', 'evaṁ', 'tena', 'samayena')]
+        if w:
+            return ' '.join(w)[:1].upper() + ' '.join(w)[1:]
+    m = re.search(r"\batha kho ((?:[a-zāīūṭḍṇñṅḷṁ]+\s+){1,3}?)(?=[a-zāīūṭḍṇñṅḷṁ]*(?:ānaṁ|aṁ|assa)\b)", t)
+    if m and m.group(1).strip():
+        w = m.group(1).split()
+        return ' '.join(w)[:1].upper() + ' '.join(w)[1:]
+    return 'unknown (not the Buddha)'
+
+def fix_sutta(segs):
+    changes = []
+    U = units(segs)
+    for ui, (i0, i1) in enumerate(U):
+        tags = {segs[k]['s'] for k in range(i0, i1 + 1) if segs[k]['s'] not in ('H',)}
+        h = head(segs, i0, i1)
+        prev_other = [segs[k]['s'] for k in range(i0 - 1, -1, -1) if segs[k]['s'] not in ('B', 'N', 'H', '?')]
+        # R14: คำพูดที่ติดป้ายเป็นบุคคล X แต่ต้นคำพูด (ระดับบน) เรียก X เป็นคู่สนทนา — คนไม่เรียกชื่อตัวเอง
+        #      ผู้พูดจริง = คู่สนทนาคนล่าสุดที่ไม่ใช่ X (ย้อนหาวาระก่อน ๆ) หรือพระผู้มีพระภาคถ้าคำบรรยายก่อนหน้ามีพระองค์อยู่ในฉาก
+        #      (เช่น an4.79 "Idha, sāriputta, …" เดิมติดเป็นพระสารีบุตร · an9.14 "Te pana, samiddhi…" เป็นคำพระสารีบุตร)
+        if len(tags - {'N'}) == 1:
+            lab14 = next(iter(tags - {'N'}))
+            if lab14 not in ('B', '?', 'H', 'listeners') and not lab14.startswith('unknown'):
+                stem = fold(lab14.split()[-1])[:5]
+                h14 = fold(head(segs, i0, i1, raw=True))[:100]
+                if len(stem) >= 4 and re.search(r"(?:^|,|\b(?:kho|pana|tvaṁ|tvam|ca|hi|nu)\s*,?)\s*" + re.escape(stem) + r"[a-z]*\s*[,!?]", h14) \
+                        and not re.search(r"\b(avuso|bhante|marisa|bho)\b", h14):
+                    who = None
+                    st_ = lambda x: fold(x.split()[-1])[:5]
+                    if ui:
+                        pq = U[ui - 1]; ptxt = ' '.join(segs[k]['p'].lower() for k in range(pq[0], pq[1] + 1))
+                        ppl = {segs[k]['s'] for k in range(pq[0], pq[1] + 1)} - {'N', 'H'}
+                        if ppl and all(st_(x) == stem for x in ppl) and re.search(r"\bbhante\b", ptxt):
+                            who = 'B'  # X เพิ่งทูลถาม (bhante) แล้วคำตอบเรียก X → พระผู้มีพระภาค
+                    gap = ' '.join(segs[k]['p'].lower() for k in range(U[ui - 1][1] + 1 if ui else 0, i0) if segs[k]['s'] == 'N')
+                    near = ' '.join(segs[k]['p'].lower() for k in range(max(0, i0 - 30), i0) if segs[k]['s'] in (lab14, '?') or st_(segs[k]['s']) == stem)
+                    narB = any(re.search(r"\bbhagav", segs[k]['p'].lower()) and not re.search(r"ekaṁ samayaṁ bhagavā|sāvatthinidānaṁ", segs[k]['p'].lower()) for k in range(0, i0) if segs[k]['s'] == 'N')
+                    if who is None and (re.search(r"\bbhagav", gap) or (narB and re.search(r"\bbhante\b", near))):
+                        who = 'B'  # เพิ่งเข้าเฝ้า / X เพิ่งกราบทูลพระผู้มีพระภาค
+                    for uj in (range(ui - 1, -1, -1) if who is None else []):
+                        pl = {segs[k]['s'] for k in range(U[uj][0], U[uj][1] + 1)} - {'N', 'H', '?', 'listeners'}
+                        pl = {x for x in pl if not x.startswith('unknown')}
+                        pl = {x for x in pl if st_(x) != stem}
+                        if pl:
+                            who = next(iter(pl)) if len(pl) == 1 else None
+                            break
+                    if who is None:
+                        nar = ' '.join(segs[k]['p'].lower() for k in range(0, i0) if segs[k]['s'] == 'N')
+                        who = 'B' if re.search(r"\bbhagav", nar) else None
+                    if who and who != lab14:
+                        changes.append((i0, i1, lab14, who, 'R14'))
+                        continue
+        # R15: คำตอบที่ใช้ "āvuso" ต่อจากวาระที่เรียกคู่สนทนาว่า "mārisa" แต่ติดป้ายเป็นผู้ถามคนเดิม (เทวดา/เทวบุตร/พรหม)
+        #      — ผู้ถามไม่ตอบคำถามตัวเอง; ในฉากที่พระผู้มีพระภาคประทับอยู่ ผู้ตอบคือพระองค์ (ทรงเรียกเทวดาว่า āvuso เช่น sn1.1, sn1.2)
+        if ui and len(tags - {'N'}) == 1:
+            lab15 = next(iter(tags - {'N'}))
+            pq = U[ui - 1]
+            pl15 = {segs[k]['s'] for k in range(pq[0], pq[1] + 1)} - {'N', 'H'}
+            ptxt15 = ' '.join(segs[k]['p'].lower() for k in range(pq[0], pq[1] + 1))
+            ctxt15 = ' '.join(segs[k]['p'].lower() for k in range(i0, i1 + 1))
+            same = len(pl15) == 1 and (next(iter(pl15)) == lab15 or ('deity' in lab15 and 'deity' in next(iter(pl15))))
+            if lab15 not in ('B', '?', 'H', 'listeners') and same and re.search(r"\bmārisa\b", ptxt15) and re.search(r"(?:\b|ā)vuso\b", ctxt15) and not re.search(r"\bmārisa\b", ctxt15):
+                nar15 = ' '.join(segs[k]['p'].lower() for k in range(0, i0) if segs[k]['s'] == 'N')
+                if re.search(r"\bbhagav|sāvatthinidānaṁ", nar15):
+                    changes.append((i0, i1, lab15, 'B', 'R15'))
+                    continue
+        # R10: คำพูดระดับบนที่เรียกคู่สนทนาว่า "mārisa" (คำเรียกของเทวดา/พรหม/มาร) ไม่ใช่พระดำรัส
+        if tags <= {'B', 'N'} and 'B' in tags and re.search(r"\bmārisa\b", head(segs, i0, i1, raw=True)):
+            nar = ' '.join(segs[k]['p'].lower() for k in range(max(0, i0 - 14), i0) if segs[k]['s'] == 'N')
+            m10 = re.findall(r"\b(sakk\w* devānamind\w*|vessavaṇ\w*|brahmā sahampati|bak\w* brahm\w*|māro pāpimā|devaputt\w*|devatā|brahm\w*|māro)\b", nar)
+            NM = [('sakk', 'Sakka'), ('vessavaṇ', 'Vessavaṇa'), ('brahmā sahampati', 'Brahmā Sahampati'), ('bak', 'Baka the Brahmā'), ('māro', 'Māra'), ('devaputt', 'a god'), ('devatā', 'a deity'), ('brahm', 'a Brahmā')]
+            new = next((v for k_, v in NM if m10 and m10[-1].startswith(k_)), 'a deity')
+            changes.append((i0, i1, 'B', new, 'R10'))
+            continue
+        # R1
+        if tags <= {'B', 'N'} and 'B' in tags and NOTB.search(head(segs, i0, i1, raw=True)) and 'bhikkhave' not in h[:40]:
+            prevq = U[ui - 1] if ui else None
+            asked_monks = prevq and any('bhikkhave' in segs[k]['p'] for k in range(prevq[0], prevq[1] + 1)) and \
+                all(segs[k]['s'] == 'B' for k in range(prevq[0], prevq[1] + 1) if segs[k]['s'] not in ('H', 'N'))
+            prev_q = prevq and '?' in ' '.join(segs[k]['p'] for k in range(max(prevq[0], prevq[1] - 1), prevq[1] + 1))
+            new = 'listeners' if (asked_monks or prev_q) else (prev_other[0] if prev_other else 'unknown (not the Buddha)')
+            changes.append((i0, i1, 'B', new, 'R1'))
+            continue
+        # R6/R7: คำบรรยายที่อยู่ติดก่อนคำพูดบอกผู้พูดชัด
+        pre = segs[i0 - 1]['p'].lower() if i0 and segs[i0 - 1]['s'] == 'N' else ''
+        intro = re.search(r"(?:etadavoca|avoca|ajjhabhāsi|paccavoca|āmantesi|abhāsi|udānesi|gāthāya ajjhabhāsi|imā gāthāyo abhāsi)\b", pre)
+        if intro and 'B' not in tags and re.search(r"\bbhagavā\b", pre) and not re.search(r"bhagavantaṁ|bhagavato|bhagavatā", pre) \
+                and not NOTB.search(head(segs, i0, i1, raw=True)) and not re.search(r"bhagavant|bhagavat|mārisa|\bāvuso\b", head(segs, i0, i1, raw=True)):
+            changes.append((i0, i1, '*', 'B', 'R6'))
+            continue
+        m7 = re.search(r"\bāyasmā ([a-zāīūṭḍṇñṅḷṁ]{4,})", pre)
+        if intro and tags == {'B'} and m7 and not re.search(r"\bbhagavā\b", pre):
+            changes.append((i0, i1, 'B', 'Venerable ' + m7.group(1).capitalize(), 'R7'))
+            continue
+        # R8: คำบรรยายติดก่อนบอกผู้พูดที่ไม่ใช่พระผู้มีพระภาค (เทวดา เทพบุตร มาร พราหมณ์ ฯลฯ) ทั้งที่ติด B
+        if intro and tags == {'B'} and not re.search(r"\bbhagavā\b|satthā|tathāgato|sugato", pre):
+            m8 = re.search(r"\b(devatā|devaputto|yakkho|brahmā|māro|devo|devī|bhikkhunī|rājā|brāhmaṇo|paribbājako|gahapati|upāsako|upāsikā)\b", pre)
+            if m8:
+                changes.append((i0, i1, 'B', {'devatā': 'a deity', 'devo': 'a deity', 'devī': 'a deity', 'devaputto': 'a god', 'māro': 'Māra'}.get(m8.group(1), m8.group(1)), 'R8'))
+                continue
+        # R11: คำบรรยายติดก่อน (ประโยคสุดท้ายที่จบด้วย ":") มีประธานเป็นผู้อื่นชัด แต่คำพูดติด B
+        #      เช่น "Atha kho X-assa etadahosi:" "Assosi kho X:" "… X udānaṁ udānesi:" "devā saddamanussāvesuṁ:" "Disvāna bhagavantaṁ etadavoca:"
+        if tags <= {'B', 'N'} and 'B' in tags and pre.rstrip().endswith(':'):
+            sent = re.split(r"(?<=[.!?”])\s+", pre.strip())[-1]
+            if not re.search(r"\b(bhagavā|satthā|tathāgato|sugato)\b|bhagavato\b[^:]*(etadahosi|parivitakko)|paṭibhaṁsu", sent):
+                m11 = R11_OTHER.search(sent)
+                if m11:
+                    changes.append((i0, i1, 'B', r11_name(sent), 'R11'))
+                    continue
+        # R12: บทสนทนาระหว่างผู้อื่น (เทวดา ฯลฯ) กับภิกษุรูปหนึ่ง ขณะที่พระผู้มีพระภาคไม่อยู่ในฉาก:
+        #      วาระก่อนเป็นผู้อื่นที่เรียก "bhikkhu" (เอกพจน์) และตั้งแต่ต้นสูตรไม่มีคำบรรยายว่าพระผู้มีพระภาคทำอะไร (นอกจาก "ekaṁ samayaṁ bhagavā … viharati")
+        if tags <= {'B', 'N'} and 'B' in tags and ui:
+            pq = U[ui - 1]
+            pspk = {segs[k]['s'] for k in range(pq[0], pq[1] + 1)} - {'N', 'H'}
+            ptxt = ' '.join(segs[k]['p'].lower() for k in range(pq[0], pq[1] + 1))
+            if pspk and not (pspk & {'B', 'listeners', '?'}) and re.search(r"\bbhikkhu\b", ptxt) and not re.search(r"\bbhikkhave\b", ptxt):
+                nar = [segs[k]['p'].lower() for k in range(0, i0) if segs[k]['s'] == 'N' and not re.search(r"ekaṁ samayaṁ bhagavā", segs[k]['p'].lower())]
+                if not any(re.search(r"\b(bhagavā|bhagavantaṁ|bhagavato|bhagavatā)\b", t) for t in nar) and not any(segs[k]['s'] == 'B' for k in range(0, pq[0]) if k < U[0][0]):
+                    m12 = [m.group(1) for t in nar for m in re.finditer(r"\bāyasmā ([a-zāīūṭḍṇñṅḷṁ]{3,})", t)]
+                    changes.append((i0, i1, 'B', 'Venerable ' + m12[-1].capitalize() if m12 else 'a mendicant', 'R12'))
+                    continue
+        # R13: ติด B แต่ต้นคำพูดมี āvuso และวาระก่อนเป็นผู้อื่นที่เรียกผู้ฟังว่า "āvuso <ชื่อ>" / "āyasmanto" → ผู้ตอบคือผู้ถูกเรียก
+        hr13 = head(segs, i0, i1, raw=True)
+        if tags <= {'B', 'N'} and 'B' in tags and ui and re.search(r"(?:\b|ā)vuso\b", hr13[:60]):
+            pq = U[ui - 1]
+            pspk = {segs[k]['s'] for k in range(pq[0], pq[1] + 1)} - {'N', 'H'}
+            ptxt = ' '.join(segs[k]['p'].lower() for k in range(pq[0], pq[1] + 1))
+            if pspk and not (pspk & {'B', '?'}):
+                m13 = re.search(r"(?:\b|ā)vuso ([a-zāīūṭḍṇñṅḷṁ]{3,})\b", ptxt)
+                if m13 and m13.group(1) not in ('gotama', 'bhikkhu', 'bhikkhave', 'āvuso', 'ti', 'maggo', 'kho', 'pana', 'idaṁ'):
+                    changes.append((i0, i1, 'B', 'Venerable ' + m13.group(1).rstrip('ā').capitalize() if not m13.group(1).endswith('ā') else 'Venerable ' + m13.group(1)[:-1].capitalize() + 'a', 'R13'))
+                    continue
+                if re.search(r"\bāyasmant(?:o|ehi|ānaṁ)\b", ptxt):
+                    changes.append((i0, i1, 'B', 'the mendicants', 'R13'))
+                    continue
+        # R1b: ติด B แต่ต้นคำพูดมีทั้ง āvuso และกล่าวถึงพระผู้มีพระภาคเป็นบุรุษที่ ๓ → ภิกษุพูดกันเอง
+        hr = head(segs, i0, i1, raw=True)
+        if tags <= {'B', 'N'} and 'B' in tags and re.search(r"\bāvuso\b", hr) and re.search(r"\bbhagav(?:ā|atā|ato|antaṁ)\b", hr):
+            changes.append((i0, i1, 'B', prev_other[0] if prev_other else 'unknown (not the Buddha)', 'R1b'))
+            continue
+        # R2
+        if len(tags) == 1:
+            t = next(iter(tags))
+            if t not in ('B', 'N', 'H', '?', 'listeners'):
+                m = BHO.search(h[:80])
+                if m and fold(m.group(1))[:5] in fold(t):
+                    cand = next((x for x in prev_other if fold(m.group(1))[:5] not in fold(x)), None)
+                    if cand:
+                        changes.append((i0, i1, t, cand, 'R2'))
+    # R3: คำตอบต่อผู้ที่เรียกพระพุทธเจ้า (bhante / bho gotama) ที่ถูกติดเป็นผู้ฟัง/ผู้บรรยาย/ผู้ถาม → พระพุทธเจ้า
+    U = units(segs)
+    for ui in range(1, len(U)):
+        i0, i1 = U[ui]
+        p0, p1 = U[ui - 1]
+        tags = {segs[k]['s'] for k in range(i0, i1 + 1) if segs[k]['s'] != 'H'}
+        ptags = {segs[k]['s'] for k in range(p0, p1 + 1) if segs[k]['s'] not in ('H', 'N')}
+        if 'B' in tags or not tags or 'B' in ptags or not tags <= {'N', 'listeners'}:
+            continue
+        ph = head(segs, p0, p1, raw=True) + ' ' + ' '.join(segs[k]['p'].lower() for k in range(p0, p1 + 1))
+        if not re.search(r"\bbho gotam|\bbhoto gotam|\bbhavaṁ gotam|\bbhante\b(?! (?:ānanda|sāriputta|moggallāna|kassapa|kaccāna|nāgasena|anuruddha|udāyi|nandaka|ānandā))", ph):
+            continue
+        if re.search(r"\bbhante (?:ānanda|sāriputta|moggallāna|kassapa|kaccāna|anuruddha|udāyi|nandaka|puṇṇa|kumārakassapa)", ph):
+            continue
+        h = head(segs, i0, i1, raw=True)
+        if NOTB.search(h) or re.search(r"\bāvuso\b|\bbhonto\b|\bbho\b|\bsamma\b|\bayya\b|\bambho\b", h):
+            continue
+        # คำบรรยายระหว่างสองคำพูด: ถ้าบอกผู้พูดอื่นที่ไม่ใช่พระผู้มีพระภาค → ข้าม
+        between = ' '.join(segs[k]['p'].lower() for k in range(p1 + 1, i0) if segs[k]['s'] != 'H')
+        if between and re.search(r"etadavoca|avoca|āha\b|paccavoca", between) and 'bhagav' not in between:
+            continue
+        # ต้องเห็นว่าพระผู้มีพระภาคอยู่ในฉาก: คำบรรยายก่อนหน้าที่ใกล้ที่สุดซึ่งมีการเข้าหา/กล่าว ต้องพูดถึง bhagavā
+        near = next((segs[k]['p'].lower() for k in range(p0 - 1, -1, -1) if segs[k]['s'] == 'N' and re.search(r"upasaṅkam|etadavoca|avoca|nisīdi", segs[k]['p'].lower())), '')
+        if 'bhagav' not in near and 'bhagav' not in between:
+            continue
+        for k in range(i0, i1 + 1):
+            if segs[k]['s'] not in ('H', 'B'):
+                changes.append((k, k, segs[k]['s'], 'B', 'R3'))
+    return changes
+
+
+def fix_r4(segs):
+    """R4: หน่วยคำพูดที่ติด N ทั้งหน่วย (ผู้บรรยายไม่ควรอยู่ในเครื่องหมายคำพูด)
+    - ต้นคำพูดเรียกพระพุทธเจ้า (bhante / bho gotama) → ผู้อื่น
+    - ต้นคำพูดมี bhikkhave (ไม่มี āvuso) หรือคำพูดก่อนหน้าเป็นพระพุทธเจ้าและไม่มีคำบรรยายบอกผู้พูดอื่นคั่น → พระพุทธเจ้า
+    - นอกนั้น → '?' (ยังไม่ระบุ) แทนที่จะเป็นผู้บรรยาย"""
+    log = []
+    # R5: ภายในหน่วยคำพูดเดียวกันที่มีผู้พูดคนเดียว (+ ท่อน N ปน) → ท่อน N เป็นของผู้พูดนั้น (ผู้บรรยายไม่อยู่ในเครื่องหมายคำพูด)
+    NARRW = re.compile(r"etadavoca|avoca\b|upasaṅkam|nisīdi|paccassosuṁ|abhivādetvā|pakkāmi|ajjhabhāsi|\bvutte\b|āmantesi")
+    for i0, i1 in units(segs):
+        tags = {segs[k]['s'] for k in range(i0, i1 + 1) if segs[k]['s'] not in ('H',)}
+        rest = tags - {'N'}
+        if 'N' in tags and len(rest) == 1:
+            spk = next(iter(rest))
+            if spk == '?':
+                continue
+            ks = [k for k in range(i0, i1 + 1) if segs[k]['s'] == 'N' and not NARRW.search(segs[k]['p'].lower())]
+            for k in ks:
+                segs[k]['s'] = spk
+                segs[k]['l'] = 'A' if spk == 'B' else ''
+            if ks:
+                log.append((ks[0], ks[-1], 'N', spk, 'R5'))
+    present = any('bhagav' in x['p'].lower() for x in segs if x['s'] == 'N')
+    U = units(segs)
+    for ui, (i0, i1) in enumerate(U):
+        tags = {segs[k]['s'] for k in range(i0, i1 + 1) if segs[k]['s'] != 'H'}
+        if tags != {'N'}:
+            continue
+        h = head(segs, i0, i1, raw=True)
+        new = '?'
+        if NOTB.search(h):
+            new = 'unknown (not the Buddha)'
+        elif present and re.search(r"\bbhikkhave\b", h) and not re.search(r"\bāvuso\b|bhagav", h):
+            new = 'B'
+        elif ui and present:
+            p0, p1 = U[ui - 1]
+            ptags = {segs[k]['s'] for k in range(p0, p1 + 1) if segs[k]['s'] not in ('H', 'N')}
+            between = ' '.join(segs[k]['p'].lower() for k in range(p1 + 1, i0) if segs[k]['s'] != 'H')
+            other_spk = between and re.search(r"etadavoca|avoca|āha\b|paccavoca|pucchi|āmantesi", between) and 'bhagav' not in between
+            voc = re.search(r"^[^,]{0,40},\s*([a-zāīūṭḍṇñṅḷṁ]{3,})\s*[,!?]", h)
+            if ptags == {'B'} and not other_spk and voc and not re.search(r"\bāvuso\b|\bbhonto\b|\bbho\b|\bsamma\b|\bayya\b|bhagav|samaṇ|gotam|\bdeva\b|mārisa", h):
+                new = 'B'
+        for k in range(i0, i1 + 1):
+            if segs[k]['s'] == 'N':
+                segs[k]['s'] = new
+                if new == 'B':
+                    segs[k]['l'] = 'A'
+        log.append((i0, i1, 'N', new, 'R4'))
+    return log
+
+
+OVR_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tag_overrides.json')
+OVR = {k: v for k, v in json.load(open(OVR_PATH)).items() if not k.startswith('_')} if os.path.exists(OVR_PATH) else {}
+
+
+STOPV = {'sat', 'did', 'robed', 'soothed', 'wanting', 'drove', 'was', 'were', 'looked', 'had', 'reported', 'rose', 'rode',
+         'searched', 'landed', 'exchanged', 'heard', 'approving', 'together', 'and', 'went', 'said', 'replied', 'came', 'got',
+         'thought', 'stood', 'bowed', 'paid', 'approached', 'addressed', 'spoke', 'asked'}
+
+
+def clean_name(t):
+    """R9: ป้ายผู้พูดที่หลุดเป็นวลีบรรยาย ('the brahmin Kūṭadanta sat in silence') → ตัดเหลือชื่อ"""
+    if t in ('B', 'N', 'H', '?') or len(t.split()) <= 3:
+        return t
+    out = []
+    for w in t.replace('…', ' … ').split():
+        if w.lower().strip('.,;') in STOPV or w in ('…',) or w.endswith('.'):
+            if w.endswith('.') and w.lower().strip('.') not in STOPV:
+                out.append(w.rstrip('.'))
+            break
+        out.append(w.rstrip(','))
+        if w.endswith(','):
+            break
+    r = ' '.join(out).strip()
+    if not r or r.lower() in ('a second time', 'the', 'a', 'that', 'those'):
+        return 'unknown (not the Buddha)'
+    return r
+
+
+
+R16_DEP = re.compile(r"\b(?:pakkāmi|pakkami|pakkamiṁsu|pakkāmiṁsu)\b")
+R16_BH = re.compile(r"\b(?:bhagavā|bhagavantaṁ|bhagavato|bhagavatā|satthā|satthu)\b")
+def fix_r17(segs):
+    """R17: สูตรรู้ชัดการบรรลุ “khīṇā jāti … itthattāyā”ti abbhaññāsi (กริยาบุรุษที่ ๓ ในคำบรรยาย) เป็นความรู้ของผู้บรรลุ ไม่ใช่พระดำรัส
+    ผู้รู้ = āyasmā X ในคำบรรยายใกล้ที่สุดก่อนหน้า (๖ ท่อน) ถ้าไม่พบ = a mendicant · ข้ามเมื่อขึ้นต้นด้วย ‘ (อยู่ในคำเล่าของพระพุทธเจ้า)"""
+    out = []
+    for k, x in enumerate(segs):
+        p = x['p']
+        if x['s'] != 'B' or not re.match(r"\s*“", p) or not re.search(r"”ti\s+abbhaññāsi\b", p): continue
+        name = None
+        for j in range(k - 1, max(-1, k - 7), -1):
+            m = re.findall(r"\bāyasmā ([a-zāīūṭḍṇñṅḷṁ]{3,})", segs[j]['p'].lower())
+            if m and segs[j]['s'] in ('N', 'H'): name = m[-1]; break
+        new = ('Venerable ' + name.rstrip('o').capitalize() + ('a' if name.endswith('o') else '')) if name else 'a mendicant'
+        out.append((k, k, 'B', new, 'R17'))
+    return out
+
+
+def fix_r16(segs):
+    """R16: ฉากที่พระผู้มีพระภาคไม่อยู่ — คำบรรยายว่าสาวก (āyasmā X) ถวายบังคม/กระทำประทักษิณแล้ว "หลีกไป" (pakkāmi)
+    จากนั้นไม่มีคำบรรยายที่กล่าวถึงพระผู้มีพระภาคอีก คำพูดที่ติด B ในช่วงนี้ไม่ใช่พระดำรัส:
+    ต้นคำพูดเรียก X (bho/tāta/ayya X) → ผู้พูดอื่นล่าสุดที่ไม่ใช่ X · นอกนั้น → Venerable X  (เช่น mn82 รัฐปาลสูตร ฉากที่บ้านบิดาและพระเจ้าโกรัพยะ)"""
+    out = []; away = None; last_other = None
+    U = units(segs); ui = 0; k = 0; inq = set()
+    for i0, i1 in U: inq.update(range(i0, i1 + 1))
+    for k, x in enumerate(segs):
+        if k in inq or x['s'] not in ('N',): continue
+        t = x['p'].lower()
+        if away is None:
+            m = re.search(r"\bāyasmā ([a-zāīūṭḍṇñṅḷṁ]{3,})", t)
+            if m and R16_DEP.search(t) and re.search(r"padakkhiṇaṁ katvā|abhivādetvā", t):
+                x['_away'] = m.group(1)
+                away = m.group(1); continue
+        elif R16_BH.search(t):
+            away = None
+        x['_away'] = away
+    away = None
+    for i0, i1 in U:
+        pre = [segs[k].get('_away', '#') for k in range(i0 - 1, -1, -1) if k not in inq and segs[k]['s'] == 'N']
+        a = pre[0] if pre and pre[0] != '#' else None
+        tags = {segs[k]['s'] for k in range(i0, i1 + 1)} - {'N', 'H'}
+        if a and tags == {'B'}:
+            h = head(segs, i0, i1)
+            name = fold(a)
+            nm = 'Venerable ' + a.rstrip('o').capitalize() + ('a' if a.endswith('o') else '')
+            if re.search(r"\b(?:bho|tata|ayya|bhante)\s+" + name[:-1], h) or re.search(r"\b" + name[:-1] + r"\w?\b", h[:40]):
+                new = last_other if last_other and last_other != nm else 'the interlocutor'
+            else:
+                new = nm
+            out.append((i0, i1, 'B', new, 'R16'))
+            if new != nm: pass
+        elif tags and not tags & {'B', '?'}:
+            last_other = sorted(tags)[0]
+    for x in segs: x.pop('_away', None)
+    return out
+
+def apply_overrides(segs):
+    for x in segs:
+        x['s'] = clean_name(x['s'])
+    log = []
+    for k, x in enumerate(segs):
+        o = OVR.get(x['i'])
+        if o and x['s'] != o['s']:
+            log.append((k, k, x['s'], o['s'], 'OVR'))
+            x['s'] = o['s']
+            x['l'] = 'A' if o['s'] == 'B' else ''
+    return log
+
+
+def main():
+    D = sys.argv[1]
+    pres = [a for a in sys.argv[2:] if not a.startswith('--')]
+    apply = '--apply' in sys.argv
+    stat = Counter()
+    for pre in pres:
+        files = sorted(f for f in glob.glob(f'{D}/{pre}-*.json') if not f.endswith('index.json'))
+        idx = json.load(open(f'{D}/{pre}-index.json'))
+        byid = {m['id']: m for m in idx}
+        for f in files:
+            G = json.load(open(f))
+            for su in G:
+                segs = su['segs']
+                ch = fix_sutta(segs)
+                for i0, i1, old, new, r in ch:
+                    nseg = sum(1 for k in range(i0, i1 + 1) if segs[k]['s'] == old or (old == '*' and segs[k]['s'] not in ('H', 'B')))
+                    stat[(pre, r)] += nseg
+                    if not apply:
+                        print(su['id'], segs[i0]['i'], r, old, '→', new, '|', segs[i0]['p'][:90])
+                    for k in range(i0, i1 + 1):
+                        if segs[k]['s'] == old or (old == '*' and segs[k]['s'] not in ('H', 'B')):
+                            segs[k]['s'] = new
+                            if new == 'B':
+                                segs[k]['l'] = 'A'
+                            if old == 'B':
+                                segs[k]['l'] = ''
+                for _ in range(3):  # ทำซ้ำเพื่อให้ต่อเนื่องเป็นลูกโซ่
+                    r4 = fix_r4(segs)
+                    for i0, i1, old, new, r in r4:
+                        stat[(pre, r + ':' + ('B' if new == 'B' else '?' if new == '?' else 'O'))] += i1 - i0 + 1
+                        if not apply:
+                            print(su['id'], segs[i0]['i'], r, old, '→', new, '|', segs[i0]['p'][:90])
+                    ch = ch + r4
+                    if not r4:
+                        break
+                r16 = fix_r16(segs) + fix_r17(segs)
+                for i0, i1, old, new, r in r16:
+                    stat[(pre, r)] += i1 - i0 + 1
+                    if not apply:
+                        print(su['id'], segs[i0]['i'], r, old, '→', new, '|', segs[i0]['p'][:90])
+                    for k in range(i0, i1 + 1):
+                        if segs[k]['s'] == 'B': segs[k]['s'] = new; segs[k]['l'] = ''
+                ch = ch + r16
+                ov = apply_overrides(segs)
+                for i0, i1, old, new, r in ov:
+                    stat[(pre, 'OVR')] += 1
+                    if not apply:
+                        print(su['id'], segs[i0]['i'], r, old, '→', new)
+                ch = ch + ov
+                if apply and ch and su['id'] in byid:
+                    m = byid[su['id']]
+                    m['b'] = sum(1 for x in segs if x['s'] == 'B')
+                    m['o'] = sorted({x['s'] for x in segs if x['s'] not in ('B', 'N', 'H')})[:6]
+            if apply:
+                json.dump(G, open(f, 'w'), ensure_ascii=False, separators=(',', ':'))
+        if apply:
+            json.dump(idx, open(f'{D}/{pre}-index.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+    print(dict(stat), file=sys.stderr)
+
+
+if __name__ == '__main__':
+    main()

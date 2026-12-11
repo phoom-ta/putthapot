@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""ใช้เลขหน้าบาลีฉบับสยามรัฐ (sya) จาก SuttaCentral ทำนายหน้าฉบับหลวง แล้ว
+(1) ตรวจคู่ที่จับด้วยชื่อ (2) หาหน่วยไทยให้สูตรที่จับไม่ได้
+ใช้: python3 -I pagefix.py parsed.json map.json outdir(sn data dir) map_out.json
+"""
+import json, re, sys, glob, bisect
+sys.path.insert(0, __file__.rsplit('/', 1)[0])
+from align import sim, skel_thai, skel_pali
+
+vols = json.load(open(sys.argv[1]))
+M = json.load(open(sys.argv[2]))
+first = {}
+for f in glob.glob(sys.argv[3] + '/sn-sn*.json'):
+    for su in json.load(open(f)):
+        for x in su['segs']:
+            m = re.search(r"sya(\d+)\.(\d+)", x.get('r', ''))
+            if m:
+                first[su['id']] = (int(m.group(1)), int(m.group(2)))
+                break
+index = {s['id']: s for s in json.load(open(sys.argv[3] + '/sn-index.json'))}
+
+
+def span(u):
+    ps = [p for p in u['pages'] if p]
+    return (min(ps), max(ps)) if ps else (None, None)
+
+
+# anchors ต่อเล่ม: (หน้าบาลี, หน้าไทย)
+anch = {v: [] for v in range(15, 20)}
+for k, r in M.items():
+    if r['how'] == 'title' and r['score'] >= 0.8 and k in first and first[k][0] == r['v']:
+        u = vols[r['v'] - 15][r['u'][0]]
+        a, b = span(u)
+        if a:
+            anch[r['v']].append((first[k][1], a))
+for v in anch:
+    pts = sorted(anch[v])
+    # ทำให้เป็นฟังก์ชันเพิ่มขึ้น (ตัดจุดที่สวนทาง)
+    mono = []
+    for p, t in pts:
+        if not mono or (p > mono[-1][0] and t >= mono[-1][1]):
+            mono.append((p, t))
+    anch[v] = mono
+
+
+def predict(v, p):
+    a = anch[v]
+    xs = [x for x, _ in a]
+    i = bisect.bisect_left(xs, p)
+    if i == 0:
+        x0, y0 = a[0]; x1, y1 = a[1]
+    elif i >= len(a):
+        x0, y0 = a[-2]; x1, y1 = a[-1]
+    else:
+        x0, y0 = a[i - 1]; x1, y1 = a[i]
+    if x1 == x0:
+        return y0
+    return y0 + (p - x0) * (y1 - y0) / (x1 - x0)
+
+
+from collections import Counter
+stats = Counter()
+for k, r in M.items():
+    v = r['v']
+    if k not in first or first[k][0] != v:
+        stats['no-sya:' + r['how']] += 1
+        continue
+    tp = predict(v, first[k][1])
+    units = vols[v - 15]
+    if r['how'] in ('title', 'range', 'gap1'):
+        a, b = span(units[r['u'][0]])
+        if a is None or tp < a - 2.5 or tp > b + 2.5:
+            r['how'] = 'check'
+            stats['downgraded'] += 1
+        else:
+            stats['ok:' + r['how']] += 1
+        continue
+    # uncertain: หาหน่วยไทยที่ครอบหน้าที่ทำนาย
+    cands = []
+    for i, u in enumerate(units):
+        a, b = span(u)
+        if a is None:
+            continue
+        d = 0 if a - 1 <= tp <= b + 1 else min(abs(tp - a), abs(tp - b))
+        if d <= 1.5:
+            cands.append((d, -sim(skel_thai(u['title']), skel_pali(index[k]['tp'])), i))
+    if cands:
+        cands.sort()
+        r['u'] = [cands[0][2]]
+        r['how'] = 'page'
+        stats['page-assigned'] += 1
+    else:
+        stats['still-uncertain'] += 1
+json.dump(M, open(sys.argv[4], 'w'), ensure_ascii=False)
+print(stats)
+print(Counter(r['how'] for r in M.values()))

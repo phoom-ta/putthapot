@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""ชั้นหมายเหตุคำแปล (3E): tools/trn_src.json → data/trn.json
+ตรวจทุกรายการ: (๑) ท่อนบาลีมีจริง (๒) คำบาลีที่ยกอยู่ในท่อนนั้นหรือท่อนใกล้ (±๔) — ถ้าไม่พบ เสนอท่อนที่พบในสูตร
+(๓) ผูกข้อความไทยกับหน่วยฉบับหลวงของสูตร (ไม่สนช่องว่าง; all=ทุกที่) เก็บพิกัด [หน่วย, เริ่ม, จบ]
+ใช้: trn_build.py <data dir> <src.json> [--write]"""
+import json, sys, re, unicodedata
+D, SRC = sys.argv[1], sys.argv[2]; W = '--write' in sys.argv
+IDX = {}
+for p in ('dn', 'mn', 'sn', 'an', 'kn'):
+    for m in json.load(open(f'{D}/{p}-index.json')): IDX[m['id']] = m
+TH, G = {}, {}
+def thv(v):
+    if v not in TH: TH[v] = json.load(open(f'{D}/th-v{v:02d}.json'))
+    return TH[v]
+def segs(sid):
+    g = IDX[sid]['g']
+    if g not in G:
+        f = f'{D}/{g}-{g}.json' if g in ('dhp', 'ud', 'iti', 'snp') else f"{D}/{re.match('[a-z]+', g).group(0)}-{g}.json"
+        G[g] = {su['id']: su['segs'] for su in json.load(open(f))}
+    return G[g][sid]
+fold = lambda s: re.sub(r'[^a-z]', '', unicodedata.normalize('NFD', s.lower()).encode('ascii', 'ignore').decode())
+def find_th(X, q, allm):
+    qq = re.sub(r'\s+', '', q).replace('ํา', 'ำ'); n, mp = '', []
+    for i, c in enumerate(X):
+        if not (c.isspace() or c == '\u200b'): n += c; mp.append(i)
+    out, s = [], 0
+    while True:
+        p = n.find(qq, s)
+        if p < 0: break
+        out.append((mp[p], mp[p + len(qq) - 1] + 1)); s = p + len(qq)
+        if not allm: break
+    return out
+SR = json.load(open(SRC)); OUT = {}; bad = 0; nloc = 0
+for k, x in enumerate(SR):
+    sid = x['s']; nid = f"t{k+1:03d}"; prob = []
+    if x.get('drop'): continue  # รายการที่เลิกใช้ (คงลำดับ ให้รหัส t… ของรายการอื่นไม่เลื่อน)
+    if sid not in IDX: print('✘', nid, 'ไม่มีสูตร', sid); bad += 1; continue
+    S = segs(sid); ids = [s['i'] for s in S]
+    for sg in x.get('seg', []):
+        if sg not in ids: prob.append(f'ไม่มีท่อน {sg}')
+    if x.get('p'):
+        words = [fold(w) for w in re.split(r'[\s,;…:.’‘“”"\']+', x['p']) if len(fold(w)) >= 3]
+        def hit(i): t = fold(S[i]['p']); return words and sum(w in t for w in words) >= max(1, (len(words) + 1) // 2)
+        near = set()
+        for sg in x.get('seg', []):
+            if sg in ids:
+                j = ids.index(sg); near.update(range(max(0, j - 4), min(len(S), j + 5)))
+        if not any(hit(i) for i in near):
+            cand = [S[i]['i'] for i in range(len(S)) if hit(i)]
+            prob.append(f'บาลี "{x["p"][:30]}" ไม่อยู่ใกล้ท่อนที่ระบุ · พบที่ {cand[:4]}')
+    at = []
+    m = IDX[sid]
+    if x.get('th') and m.get('th'):
+        v, us = m['th']
+        for u in us:
+            for a, b in find_th(thv(v)[u]['x'], x['th'], x.get('all')):
+                at.append([u, a, b])
+                if not x.get('all'): break
+            if at and not x.get('all'): break
+        if not at: prob.append(f'ไม่พบไทย "{x["th"]}"')
+    for p in prob: print('⚠', nid, sid, p)
+    bad += bool(prob); nloc += len(at)
+    e = {kk: x[kk] for kk in ('k', 'seg', 'th', 'p', 'n', 'w', 'sev', 'src') if x.get(kk)}
+    e.update(id=nid, v=m['th'][0] if m.get('th') else None, at=at)
+    OUT.setdefault(sid, []).append(e)
+print(f'รายการ {len(SR)} · สูตร {len(OUT)} · จุดไทยที่ผูก {nloc} · มีปัญหา {bad}')
+if W: json.dump(OUT, open(f'{D}/trn.json', 'w'), ensure_ascii=False, separators=(',', ':'))

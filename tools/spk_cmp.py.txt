@@ -1,0 +1,24 @@
+import json,sys,collections
+A,B,D=sys.argv[1],sys.argv[2],'site/data'
+tot=collections.Counter(); rows=[]
+for v in range(9,26):
+    th=json.load(open(f'{D}/th-v{v:02d}.json')); o=json.load(open(f'{A}/spk-v{v:02d}.json')); n=json.load(open(f'{B}/spk-v{v:02d}.json'))
+    for u in set(o)|set(n):
+        X=th[int(u)]['x']; L=len(X)
+        def lab(sp):
+            r=['N']*L
+            for a,b,l in sp:
+                for q in range(a,min(b,L)): r[q]=l
+            return r
+        lo,ln=lab(o.get(u,[])),lab(n.get(u,[]))
+        d=[q for q in range(L) if lo[q]!=ln[q] and X[q].strip()]
+        if d:
+            c=collections.Counter((lo[q],ln[q]) for q in d); tot.update(c)
+            # regions
+            reg=[];s=d[0];p=d[0]
+            for q in d[1:]+[10**9]:
+                if q>p+3: reg.append((s,p+1));s=q
+                p=q
+            for a,b in reg: rows.append((th[int(u)]['sc'][0],lo[a],ln[a],X[a:b][:90].replace('\n','⏎')))
+print(tot)
+for r in rows: print(*r)

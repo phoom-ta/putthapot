@@ -1,0 +1,14 @@
+"""กฎ T1 (ฝั่งไทย): หลังวลี "พระผู้มีพระภาค(ทรง)…ตรัส/วิสัชนา/ทรงพยากรณ์…ว่า" วาระถัดไปควรเป็นพระดำรัส แต่สีเป็นผู้อื่น (O)
+ชี้ป้ายบาลีผิดหรือการจับคู่คลาด · ใช้: suspect_th.py <เล่ม…>"""
+import json,re,sys
+R=re.compile(r"พระผู้มีพระภาค(?:เจ้า)?(?:จึง|ได้|ก็)?(?:ตรัส|ทรงวิสัชนา|ทรงพยากรณ์|ทรงตอบ)[ก-๛ ]{0,30}?ว่า\s*$")
+for v in map(int,sys.argv[1:]):
+    th=json.load(open(f'site/data/th-v{v:02d}.json')); sp=json.load(open(f'site/data/spk-v{v:02d}.json'))
+    n=0
+    for k,u in enumerate(th):
+        S=sp.get(str(k),[]); X=u['x']
+        for j in range(1,len(S)):
+            a,b,l=S[j]
+            if l=='O' and S[j-1][2]=='N' and R.search(X[max(0,S[j-1][1]-80):S[j-1][1]]) and len(X[a:b].strip())>10:
+                n+=1; print(v,u['sc'][:2],'|',X[a:b].strip()[:70].replace('\n','⏎'))
+    print('vol',v,n)

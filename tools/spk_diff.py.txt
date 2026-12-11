@@ -1,0 +1,21 @@
+import json,sys
+ref=sys.argv[1]  # dir with spk-vNN.<tag>.json pattern prefix
+tag=sys.argv[2]
+for v in tuple(int(x) for x in sys.argv[3].split(",")) if len(sys.argv)>3 else (12,13,14,20,21,22,23,24):
+    A=json.load(open(f"{ref}/spk-v{v:02d}.{tag}.json")); B=json.load(open(f'site/data/spk-v{v:02d}.json'))
+    th=json.load(open(f'site/data/th-v{v:02d}.json'))
+    for u in B:
+        if A.get(u)==B[u]: continue
+        X=th[int(u)]['x']; n=len(X)
+        def arr(S):
+            r=[None]*n
+            for a,b,l in S:
+                for q in range(a,min(b,n)): r[q]=l
+            return r
+        ra,rb=arr(A.get(u,[])),arr(B[u]); q=0
+        while q<n:
+            if ra[q]!=rb[q] and X[q].strip():
+                e=q
+                while e<n and ra[e]!=rb[e]: e+=1
+                print(v,u,th[int(u)]['sc'][:1],ra[q],'->',rb[q],repr(X[max(0,q-40):q])+' ‖ '+X[q:e][:100]); q=e
+            else: q+=1

@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""แยกโครงสร้างพระไตรปิฎกฉบับหลวง (ไฟล์ Tri45 ที่แปลงแล้ว) เป็น สังยุต > สูตร พร้อมข้อและหน้า
+ใช้: python3 -I thai_parse.py out.json v15.txt v16.txt ...
+"""
+import json, re, sys
+
+TH = '๐๑๒๓๔๕๖๗๘๙'
+def tnum(s):
+    return int(''.join(str(TH.index(c)) for c in s if c in TH)) if any(c in TH for c in s) else None
+
+PAGE = re.compile(r"^พระสุตตันตปิฎก เล่ม\s*([๐-๙]+).*หน้าที่\s*(\d+)\s*$")
+SAMY = re.compile(r"^(?!จบ)(?!รวม)\S*สังยุตต?์?\s*$")
+VAGGA = re.compile(r"^(?!จบ)(?!รวม)\S*(วรรค|เปยยาล|ปัณณาสก์)(ที่\s*[๐-๙]+)?\s*$")
+SUTTA = re.compile(r"^(?!จบ)(?!รวม)([๐-๙]+\s*[\.\-]?\s*(?:[๐-๙]+\s*\.?\s*)?)?([^\sฯ\[]{1,40}?สูตร(?:ที่\s*[๐-๙]+)?)(?:\s*-\s*(?:[๐-๙]+\.?\s*)?([^\sฯ\[]{1,40}?สูตร(?:ที่\s*[๐-๙]+)?))?\s*(?:\([๐-๙]+\))?\s*$")
+UDDANA = re.compile(r"^(รวมพระสูตร|รวมสูตร|รวมวรรค|รวมเรื่อง|รวมพระสูตรที่|รวมวรรคที่|รวมพระสูตรทีม่)")
+KHO = re.compile(r"\[([๐-๙]+)\]")
+
+# แก้วรรณยุกต์/สระที่เคลื่อนไปติดพยางค์ถัดไปพร้อมช่องว่าง เช่น "เมือ่ ปฐม" -> "เมื่อปฐม"
+CONS = 'ก-ฮ'
+TONE_FIX = re.compile(r"([" + CONS + r"][ัิีึืุู]?)([" + CONS + r"])([่้๊๋]) ")
+DBL_FIX = re.compile(r"([" + CONS + r"])([" + CONS + r"])([ัิีึืุู])([่้๊๋์]) ")
+VOW_FIX = re.compile(r"([" + CONS + r"])([" + CONS + r"])([ัิีึื็ุู]) ")
+
+
+MARKS = 'ัิีึืุู็่้๊๋์'
+SWAP2 = re.compile(r"([ก-ฮ])([ก-ฮ])([" + MARKS + r"]) ([" + MARKS + r"])")
+SPACE_MARK = re.compile(r" ([" + MARKS + r"])")
+
+
+def pre_fix(s):
+    s = SWAP2.sub(lambda m: m.group(1) + m.group(3) + m.group(2) + m.group(4), s)
+    s = SPACE_MARK.sub(r"\1", s)
+    return s
+
+
+def fix_line(s, vocab):
+    s = pre_fix(s)
+    def dbl(m):
+        cand = m.group(1) + m.group(3) + m.group(4) + m.group(2)
+        orig = m.group(1) + m.group(2) + m.group(3) + m.group(4)
+        return cand if vocab.get(cand, 0) > vocab.get(orig, 0) else m.group(0)
+    s = DBL_FIX.sub(dbl, s)
+    s = re.sub(r"([ก-ฮ][ิีึื])([เแโใไ])([่้๊๋]) ?", lambda m: m.group(1) + m.group(3) + m.group(2), s)
+    s = TONE_FIX.sub(lambda m: m.group(1) + m.group(3) + m.group(2), s)
+    def vf(m):
+        cand = m.group(1) + m.group(3) + m.group(2)
+        orig = m.group(1) + m.group(2) + m.group(3)
+        # ยอมแก้เมื่อรูปที่แก้แล้วพบในคลังบ่อยกว่ารูปเดิม
+        if vocab.get(cand, 0) > vocab.get(orig, 0):
+            return cand
+        return m.group(0)
+    s = VOW_FIX.sub(vf, s)
+    return s
+
+
+def build_vocab(texts):
+    from collections import Counter
+    c = Counter()
+    for t in texts:
+        for w in re.findall(r"[ก-๙]{3}", t.replace(' ', '')):
+            pass
+        # นับ trigram ตัวอักษรที่ไม่ข้ามช่องว่าง
+        for chunk in t.split():
+            for i in range(len(chunk) - 2):
+                c[chunk[i:i + 3]] += 1
+                if i + 4 <= len(chunk):
+                    c[chunk[i:i + 4]] += 1
+    return c
+
+
+def parse(paths):
+    raw = [open(p, encoding='utf-8').read() for p in paths]
+    vocab = build_vocab(raw)
+    vols = []
+    for vol_text in raw:
+        units = []
+        cur = None
+        page = None
+        vol = None
+        in_uddana = False
+        buf = []
+        for line in vol_text.split('\n'):
+            s = pre_fix(line.strip().lstrip('-').strip())
+            if not s:
+                continue
+            m = PAGE.match(s)
+            if m:
+                page = int(m.group(2))
+                continue
+            if s in ('พระสุตตันตปิฎก',) or re.match(r"^เล่ม\s*[๐-๙]+$", s) or s.startswith('สังยุตตนิกาย ') or s.startswith('ขอนอบน้อม'):
+                continue
+            if UDDANA.match(s) or re.match(r"^ใน\S*วรรค\S* ?มี ?[๐-๙]+ ?สังยุต", s):
+                in_uddana = True
+                continue
+            if s.startswith('จบ'):
+                continue
+            if re.match(r"^([๐-๙]+\.\s*)?\S*สังยุตต?์?(\s+วรรคที่\s*[๐-๙]+)?\s*$", s) and len(s) < 45:
+                in_uddana = False
+                cur = None
+                continue
+            if VAGGA.match(s) and len(s) < 40:
+                in_uddana = False
+                cur = None
+                continue
+            if in_uddana:
+                if KHO.search(s):
+                    # จบส่วนรวมพระสูตรแล้ว: หัวสูตรคือบรรทัดหัวสูตรเดี่ยวบรรทัดสุดท้ายก่อนข้อนี้
+                    hi = None
+                    for bi in range(len(buf) - 1, -1, -1):
+                        mm = SUTTA.match(buf[bi])
+                        if mm and len(buf[bi]) < 70:
+                            hi = bi
+                            break
+                    in_uddana = False
+                    if hi is not None:
+                        mm = SUTTA.match(buf[hi])
+                        cur = {'title': mm.group(2), 'title2': mm.group(3), 'num': mm.group(1).strip() if mm.group(1) else '',
+                               'page': page, 'pages': [page], 'kho': [], 'lines': [fix_line(x, vocab) for x in buf[hi + 1:]]}
+                    else:
+                        cur = {'title': '', 'title2': None, 'num': '', 'page': page, 'pages': [page], 'kho': [], 'lines': []}
+                    units.append(cur)
+                    buf = []
+                else:
+                    buf.append(s)
+                    continue
+            else:
+                pass
+            if not in_uddana and cur is not None and KHO.search(s) and cur.get('_fresh'):
+                pass
+            m = SUTTA.match(s)
+            if m and len(s) < 70:
+                cur = {'title': m.group(2), 'title2': m.group(3), 'num': m.group(1).strip() if m.group(1) else '',
+                       'page': page, 'pages': [page], 'kho': [], 'lines': []}
+                units.append(cur)
+                continue
+            if cur is None:
+                cur = {'title': '', 'title2': None, 'num': '', 'page': page, 'pages': [page], 'kho': [], 'lines': []}
+                units.append(cur)
+            if page not in cur['pages']:
+                cur['pages'].append(page)
+            for k in KHO.findall(s):
+                cur['kho'].append(tnum(k))
+                cur.setdefault('khopg', []).append(page)
+            cur['lines'].append(fix_line(s, vocab))
+        vols.append(units)
+    return vols
+
+
+def main():
+    out = sys.argv[1]
+    vols = parse(sys.argv[2:])
+    for units in vols:
+        for st in units:
+            st['text'] = '\n'.join(st.pop('lines'))
+    json.dump(vols, open(out, 'w'), ensure_ascii=False)
+    for p, units in zip(sys.argv[2:], vols):
+        print(p, len(units), 'units;', sum(1 for u in units if not u['title']), 'untitled;', sum(len(u['kho']) for u in units), 'kho')
+
+
+if __name__ == '__main__':
+    main()

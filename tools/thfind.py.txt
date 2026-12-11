@@ -1,0 +1,27 @@
+"""thfind.py <sutta> <คำค้นไทย> — หาคำในหน่วยไทยของสูตร (ไม่สนช่องว่าง) พิมพ์ตำแหน่งและบริบท"""
+import json, sys, re
+D = 'site/data'
+IDX = {}
+for p in ('dn','mn','sn','an','kn'):
+    for m in json.load(open(f'{D}/{p}-index.json')): IDX[m['id']] = m
+def units(sid):
+    m = IDX[sid]; v, us = m['th']; th = json.load(open(f'{D}/th-v{v:02d}.json'))
+    sub = (m.get('subu') or {})
+    return v, [(u, th[u]['x']) for u in us]
+def find(sid, q):
+    qq = re.sub(r'\s+', '', q).replace('ํา', 'ำ'); out = []
+    v, U = units(sid)
+    for u, X in U:
+        n = ''; mp = []
+        for i, c in enumerate(X):
+            if c.isspace() or c == '\u200b': continue
+            n += c; mp.append(i)
+        s = 0
+        while True:
+            p = n.find(qq, s)
+            if p < 0: break
+            out.append((v, u, mp[p], mp[p + len(qq) - 1] + 1, X)); s = p + 1
+    return out
+if __name__ == '__main__':
+    for v, u, a, b, X in find(sys.argv[1], sys.argv[2]):
+        print(v, u, a, b, '…' + X[max(0, a - 40):a].replace('\n', '⏎') + '【' + X[a:b] + '】' + X[b:b + 40].replace('\n', '⏎'))

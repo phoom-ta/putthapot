@@ -1,0 +1,20 @@
+import json,sys
+th=json.load(open('site/data/th-v25.json'))
+A=json.load(open(sys.argv[1]));B=json.load(open(sys.argv[2]))
+I=json.load(open('site/data/kn-index.json')); nm={}
+for m in I: nm.setdefault(m['th'][1][0],m['id'])
+def lab(sp,n):
+    L=[None]*n
+    for a,b,l in sp:
+        for i in range(a,b):L[i]=l
+    return L
+for u in B:
+    X=th[int(u)]['x'];n=len(X);a=lab(A[u],n);b=lab(B[u],n)
+    i=0
+    while i<n:
+        if a[i]!=b[i] and 'B' in (a[i],b[i]):
+            j=i
+            while j<n and a[j]==a[i] and b[j]==b[i]:j+=1
+            print(nm[int(u)],a[i],'->',b[i],X[i:j][:90].replace('\n','⏎'))
+            i=j
+        else:i+=1

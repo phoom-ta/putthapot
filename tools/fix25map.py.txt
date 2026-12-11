@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""ปรับผลจับคู่เล่ม ๒๕: อุทาน/อิติวุตตกะ/ธรรมบท ใช้ลำดับ 1:1 (จำนวนหน่วยเท่ากันและตรวจเนื้อหาแล้ว);
+สุตตนิบาตใช้ผล DP ตามชื่อ แต่ snp5.19 (ปารายนานุคีติ) อยู่ในหน่วยเดียวกับ snp5.18
+ใช้: python3 -I fix25map.py els_25.json map_25.json out_kn/kn-index.json"""
+import json, sys
+E = json.load(open(sys.argv[1]))[0]
+M = json.load(open(sys.argv[2]))
+idx = json.load(open(sys.argv[3]))
+for coll in ('dhp', 'ud', 'iti'):
+    P = [m['id'] for m in idx if m['g'] == coll]
+    T = [i for i, u in enumerate(E) if u['coll'] == coll]
+    assert len(T) >= len(P), coll
+    for k, sid in enumerate(P):
+        how = M[sid]['how'] if M[sid]['u'] == [T[k]] and M[sid]['how'] == 'title' else 'order'
+        M[sid] = {'v': 25, 'u': [T[k]], 'how': how}
+M['snp5.19'] = dict(M['snp5.18'])
+json.dump(M, open(sys.argv[2], 'w'), ensure_ascii=False)
+from collections import Counter
+print(Counter(v['how'] for v in M.values()))

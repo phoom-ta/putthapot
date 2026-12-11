@@ -1,0 +1,406 @@
+"""ภาพประกอบอุปมา (SVG ในบรรทัด) สำหรับ short note ปฏิจจสมุปบาท — ใช้สีจากตัวแปร CSS ของหน้า จึงตามธีมสว่าง/มืด
+แต่ละฟังก์ชันคืนสตริง <svg>"""
+import math, random
+
+def _t(x, y, s, size=13, anchor='middle', cls='', w=None, fill='var(--ink)', weight=400):
+    ww = f' font-weight="{weight}"' if weight != 400 else ''
+    return f'<text x="{x}" y="{y}" font-size="{size}" text-anchor="{anchor}" fill="{fill}"{ww} style="font-family:var(--f-thai)">{s}</text>'
+
+def _arrow(x1, y1, x2, y2, col, w=4.5):
+    a = math.atan2(y2 - y1, x2 - x1); L = 16
+    hx1, hy1 = x2 - L * math.cos(a - .38), y2 - L * math.sin(a - .38)
+    hx2, hy2 = x2 - L * math.cos(a + .38), y2 - L * math.sin(a + .38)
+    f = []
+    for k in (0, 9, 18):
+        bx, by = x1 + k * math.cos(a), y1 + k * math.sin(a)
+        for s in (-1, 1):
+            f.append(f'<line x1="{bx:.1f}" y1="{by:.1f}" x2="{bx - 11 * math.cos(a + s * .7):.1f}" y2="{by - 11 * math.sin(a + s * .7):.1f}" stroke="{col}" stroke-width="2.4" stroke-linecap="round"/>')
+    return (f'<line x1="{x1}" y1="{y1}" x2="{x2 - 8 * math.cos(a):.1f}" y2="{y2 - 8 * math.sin(a):.1f}" stroke="{col}" stroke-width="{w}" stroke-linecap="round"/>'
+            f'<polygon points="{x2},{y2} {hx1:.1f},{hy1:.1f} {hx2:.1f},{hy2:.1f}" fill="{col}"/>' + ''.join(f))
+
+def _person(cx, top, col='var(--ink)', pain=False):
+    h = top + 22
+    face = (f'<path d="M{cx-7},{h+10} q7,-7 14,0" stroke="{col}" stroke-width="2.4" fill="none" stroke-linecap="round"/>' if pain
+            else f'<path d="M{cx-7},{h+5} q7,7 14,0" stroke="{col}" stroke-width="2.4" fill="none" stroke-linecap="round"/>')
+    return (f'<circle cx="{cx}" cy="{h}" r="20" fill="var(--panel)" stroke="{col}" stroke-width="4"/>'
+            f'<circle cx="{cx-7}" cy="{h-4}" r="2.6" fill="{col}"/><circle cx="{cx+7}" cy="{h-4}" r="2.6" fill="{col}"/>' + face +
+            f'<path d="M{cx},{h+20} L{cx},{h+95} M{cx},{h+40} L{cx-34},{h+70} M{cx},{h+40} L{cx+34},{h+70} M{cx},{h+95} L{cx-26},{h+140} M{cx},{h+95} L{cx+26},{h+140}" stroke="{col}" stroke-width="6" stroke-linecap="round" fill="none"/>')
+
+def arrows():
+    W, H = 680, 330
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="ปุถุชนถูกลูกศรสองดอก อริยสาวกถูกดอกเดียว" style="width:100%;height:auto;display:block">']
+    for x0, title, sub, tint in ((8, 'ปุถุชนผู้ไม่ได้สดับ', 'เสวยเวทนา ๒ อย่าง: ทางกาย + ทางใจ', 'var(--warn)'), (348, 'อริยสาวกผู้ได้สดับ', 'เสวยเวทนาอย่างเดียว: ทางกาย', 'var(--accent)')):
+        s.append(f'<rect x="{x0}" y="8" width="324" height="{H-16}" rx="16" fill="color-mix(in srgb,{tint} 9%, var(--panel))" stroke="color-mix(in srgb,{tint} 45%, var(--line))" stroke-width="1.5"/>')
+        s.append(_t(x0 + 162, 36, title, 16, weight=700, fill=tint))
+        s.append(_t(x0 + 162, H - 22, sub, 13, fill='var(--muted)'))
+    s.append(_person(170, 60, pain=True)); s.append(_person(510, 60))
+    s.append(_arrow(40, 150, 150, 172, 'var(--buddha)')); s.append(_t(64, 136, 'ดอกที่ ๑ · ทางกาย', 12, fill='var(--buddha)', weight=700))
+    s.append(_arrow(305, 92, 186, 140, 'var(--warn)', 5)); s.append(_t(262, 78, 'ดอกที่ ๒ · ทางใจ', 12, fill='var(--warn)', weight=700))
+    s.append(_t(250, 196, 'เศร้าโศก ร่ำไร', 12, fill='var(--warn)')); s.append(_t(250, 212, 'ทุบอก หลงใหล', 12, fill='var(--warn)'))
+    s.append(_arrow(380, 150, 490, 172, 'var(--buddha)')); s.append(_t(404, 136, 'ดอกที่ ๑ · ทางกาย', 12, fill='var(--buddha)', weight=700))
+    # ดอกที่สองตกพื้น หักกลาง
+    s.append(f'<g opacity=".55"><line x1="566" y1="262" x2="606" y2="252" stroke="var(--muted)" stroke-width="4" stroke-linecap="round"/><line x1="612" y1="254" x2="646" y2="262" stroke="var(--muted)" stroke-width="4" stroke-linecap="round"/><polygon points="652,264 638,256 638,268" fill="var(--muted)"/></g>')
+    s.append(_t(600, 238, 'ดอกที่ ๒ ไม่ถูก', 12, fill='var(--muted)', weight=700))
+    s.append('</svg>'); return ''.join(s)
+
+def rain():
+    W, H = 720, 300
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="ฝนบนภูเขาไหลลงเต็มซอกเขา หนอง บึง แม่น้ำ จนเต็มมหาสมุทร" style="width:100%;height:auto;display:block">',
+         '<defs><linearGradient id="sea61" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#4f9bd9"/><stop offset="1" stop-color="#2a6aa8"/></linearGradient></defs>']
+    s.append('<polygon points="20,250 120,70 160,110 200,60 300,250" fill="color-mix(in srgb,var(--muted) 35%, var(--panel))" stroke="var(--muted)" stroke-width="2"/>')
+    s.append('<polygon points="120,70 136,98 150,92 160,110 176,84 200,60 186,60 160,96 150,80 136,86" fill="var(--panel)" opacity=".8"/>')
+    for cx, cy in ((120, 34), (162, 26), (200, 36)):
+        s.append(f'<ellipse cx="{cx}" cy="{cy}" rx="34" ry="16" fill="color-mix(in srgb,var(--muted) 40%, var(--panel))"/>')
+    random.seed(7)
+    for i in range(14):
+        x = 92 + i * 9 + random.randint(-3, 3); y = 54 + random.randint(0, 18)
+        s.append(f'<line x1="{x}" y1="{y}" x2="{x-4}" y2="{y+12}" stroke="#4f9bd9" stroke-width="2.2" stroke-linecap="round"/>')
+    s.append('<path d="M176,110 C190,150 200,170 228,196 S280,226 300,232" fill="none" stroke="#4f9bd9" stroke-width="5" stroke-linecap="round"/>')
+    s.append('<ellipse cx="322" cy="236" rx="26" ry="9" fill="#4f9bd9"/>')
+    s.append('<path d="M348,236 C362,236 370,240 384,240" stroke="#4f9bd9" stroke-width="5" fill="none"/>')
+    s.append('<ellipse cx="420" cy="240" rx="38" ry="12" fill="#4189c9"/>')
+    s.append('<path d="M458,240 C480,232 494,236 512,232" stroke="#3b82c4" stroke-width="7" fill="none" stroke-linecap="round"/>')
+    s.append('<path d="M512,232 C540,226 560,236 590,228" stroke="#3478bb" stroke-width="12" fill="none" stroke-linecap="round"/>')
+    s.append('<path d="M590,212 Q640,200 712,206 L712,262 L590,262 Z" fill="url(#sea61)"/>')
+    for x in (606, 640, 674):
+        s.append(f'<path d="M{x},222 q8,-6 16,0" stroke="#d9ecfb" stroke-width="2" fill="none"/>')
+    for x, y, t, an in ((242, 30, 'ฝนตกหนักบนยอดเขา', 'start'), (262, 172, 'ซอกเขา ลำธาร ห้วย', 'start'), (322, 218, 'หนอง', 'middle'), (420, 222, 'บึง', 'middle'), (486, 220, 'แม่น้ำน้อย', 'middle'), (552, 256, 'แม่น้ำใหญ่', 'middle'), (652, 194, 'มหาสมุทรเต็ม', 'middle')):
+        s.append(_t(x, y, t, 12, fill='var(--ink)', weight=700, anchor=an))
+    s.append(_t(360, 284, 'ขั้นหนึ่งเต็มแล้วจึงไหลไปทำให้ขั้นถัดไปเต็ม — ตรัสเทียบทั้งฝั่งอวิชชาและฝั่งวิชชาวิมุตติ', 12.5, fill='var(--muted)'))
+    s.append('</svg>'); return ''.join(s)
+
+def tangle():
+    W, H = 720, 244
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="ด้ายยุ่งของช่างหูก กระจุกด้าย หญ้ามุงกระต่ายและหญ้าปล้อง" style="width:100%;height:auto;display:block">']
+    random.seed(3)
+    d = 'M60,120'
+    for i in range(26):
+        d += f' C{random.randint(30,200)},{random.randint(40,200)} {random.randint(30,200)},{random.randint(40,200)} {random.randint(50,180)},{random.randint(60,180)}'
+    s.append(f'<path d="{d}" fill="none" stroke="var(--buddha)" stroke-width="2" opacity=".9"/>')
+    random.seed(11); cx, cy = 360, 118
+    for i in range(18):
+        r = random.randint(18, 52); a = random.random() * 3.14
+        s.append(f'<ellipse cx="{cx}" cy="{cy}" rx="{r}" ry="{max(10, r//2)}" transform="rotate({a*57:.0f} {cx} {cy})" fill="none" stroke="var(--warn)" stroke-width="2" opacity=".85"/>')
+    s.append(f'<circle cx="{cx}" cy="{cy}" r="12" fill="var(--warn)"/>')
+    for i in range(16):
+        x = 560 + i * 8; h = random.randint(90, 150); bend = random.randint(-30, 30)
+        s.append(f'<path d="M{x},200 Q{x+bend/2},{200-h/2} {x+bend},{200-h}" stroke="#7da35a" stroke-width="3" fill="none" stroke-linecap="round"/>')
+    s.append('<line x1="20" y1="200" x2="700" y2="200" stroke="var(--line)" stroke-width="2"/>')
+    for x, t1, t2 in ((120, 'ยุ่งเหมือนด้ายของช่างหูก', 'tantākulakajātā'), (360, 'เป็นปมเหมือนกระจุกด้าย', 'kulagaṇṭhikajātā'), (620, 'เหมือนหญ้ามุงกระต่าย|และหญ้าปล้อง', 'muñjapabbajabhūtā')):
+        for k, line in enumerate(t1.split('|')): s.append(_t(x, 220 + k * 17, line, 13, weight=700))
+        s.append(f'<text x="{x}" y="34" font-size="12" text-anchor="middle" fill="var(--muted)" font-style="italic">{t2}</text>')
+    s.append('</svg>'); return ''.join(s)
+
+def cliff():
+    W, H = 720, 280
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="เหวใหญ่: ผู้ไม่รู้อริยสัจปรุงสังขารแล้วตกเหวคือชาติ ผู้รู้ไม่ปรุงไม่ตก" style="width:100%;height:auto;display:block">',
+         '<defs><linearGradient id="abyss" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#3a2a2a"/><stop offset="1" stop-color="#0d0a0a"/></linearGradient></defs>']
+    s.append('<polygon points="0,110 330,110 350,280 0,280" fill="color-mix(in srgb,var(--muted) 30%, var(--panel))" stroke="var(--muted)" stroke-width="2"/>')
+    s.append('<polygon points="330,110 560,110 540,280 350,280" fill="url(#abyss)"/>')
+    s.append('<polygon points="560,110 720,110 720,280 540,280" fill="color-mix(in srgb,var(--muted) 30%, var(--panel))" stroke="var(--muted)" stroke-width="2"/>')
+    s.append(_t(445, 236, 'เหว: ชาติ ชรา มรณะ', 14, fill='#f3b4a0', weight=700)); s.append(_t(445, 258, 'โสกะ ปริเทวะ ทุกข์ โทมนัส อุปายาส', 12, fill='#e7c4b8'))
+    # คนที่ตก
+    s.append('<g transform="translate(400,150) rotate(35)"><circle cx="0" cy="-16" r="10" fill="var(--panel)" stroke="var(--warn)" stroke-width="3"/><path d="M0,-6 L0,26 M0,4 L-16,-8 M0,4 L16,-10 M0,26 L-12,44 M0,26 L14,40" stroke="var(--warn)" stroke-width="4" stroke-linecap="round" fill="none"/></g>')
+    s.append('<path d="M330,100 C360,96 380,110 392,130" stroke="var(--warn)" stroke-width="2.5" stroke-dasharray="5 4" fill="none"/>')
+    # คนที่ยืนห่างขอบ
+    s.append('<g transform="translate(110,62)"><circle cx="0" cy="0" r="11" fill="var(--panel)" stroke="var(--accent)" stroke-width="3"/><path d="M0,11 L0,40 M0,20 L-14,32 M0,20 L14,32 M0,40 L-10,48 M0,40 L10,48" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" fill="none"/></g>')
+    s.append('<g transform="translate(292,62)"><circle cx="0" cy="0" r="11" fill="var(--panel)" stroke="var(--warn)" stroke-width="3"/><path d="M0,11 L0,40 M0,20 L-14,28 M0,20 L16,26 M0,40 L-10,48 M0,40 L12,48" stroke="var(--warn)" stroke-width="4" stroke-linecap="round" fill="none"/></g>')
+    s.append(_t(292, 24, 'ไม่รู้อริยสัจ → ยินดีในสังขาร', 12.5, fill='var(--warn)', weight=700)); s.append(_t(292, 42, '→ ปรุงสังขาร → ตกลงเหว', 12.5, fill='var(--warn)', weight=700))
+    s.append(_t(110, 140, 'รู้อริยสัจ → ไม่ยินดี', 12.5, fill='var(--accent)', weight=700)); s.append(_t(110, 158, '→ ไม่ปรุง → ไม่ตก', 12.5, fill='var(--accent)', weight=700))
+    s.append(_t(640, 140, 'ภูเขาคิชฌกูฏ', 12, fill='var(--muted)')); s.append(_t(640, 158, 'ภิกษุเห็น "เหวใหญ่"', 12, fill='var(--muted)'))
+    s.append('</svg>'); return ''.join(s)
+
+# ---------- รอบ ๓ ----------
+def _flame(cx, base, h, w=1.0, op=1):
+    return (f'<g opacity="{op}"><path d="M{cx},{base-h} C{cx+22*w},{base-h*.55} {cx+26*w},{base-h*.2} {cx},{base} C{cx-26*w},{base-h*.2} {cx-22*w},{base-h*.55} {cx},{base-h} Z" fill="#f08a24"/>'
+            f'<path d="M{cx},{base-h*.62} C{cx+12*w},{base-h*.38} {cx+13*w},{base-h*.14} {cx},{base} C{cx-13*w},{base-h*.14} {cx-12*w},{base-h*.38} {cx},{base-h*.62} Z" fill="#ffd166"/></g>')
+
+def fires():
+    """MN 38: ไฟอาศัยเชื้อใด ก็ถูกเรียกตามเชื้อนั้น"""
+    W, H = 720, 220
+    fu = [('ไม้', 'kaṭṭha', '#8a5a2b', 'log'), ('ขี้ไม้/เศษไม้', 'sakalika', '#a0703f', 'chip'), ('หญ้า', 'tiṇa', '#7da35a', 'grass'),
+          ('มูลโค', 'gomaya', '#6b5640', 'dung'), ('แกลบ', 'thusa', '#c9a65a', 'husk'), ('หยากเยื่อ', 'saṅkāra', '#8d8d8d', 'trash')]
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="ไฟหกกอง แต่ละกองเรียกชื่อตามเชื้อที่มันอาศัย" style="width:100%;height:auto;display:block">']
+    for i, (th, pi, col, kind) in enumerate(fu):
+        cx = 62 + i * 119; base = 140
+        s.append(_flame(cx, base - 6, 70 + (i % 2) * 10))
+        if kind == 'log':
+            s.append(f'<rect x="{cx-34}" y="{base-6}" width="68" height="14" rx="7" fill="{col}"/><rect x="{cx-30}" y="{base+4}" width="60" height="14" rx="7" fill="{col}" transform="rotate(-8 {cx} {base+10})"/>')
+        elif kind == 'grass':
+            for k in range(9): s.append(f'<path d="M{cx-28+k*7},{base+14} q{4-k},-18 {8-k*2},-24" stroke="{col}" stroke-width="3" fill="none" stroke-linecap="round"/>')
+        else:
+            for k in range(11):
+                x = cx - 30 + (k * 37) % 60; y = base + 2 + (k * 13) % 14
+                s.append(f'<ellipse cx="{x}" cy="{y}" rx="{7 if kind!="husk" else 5}" ry="{4 if kind!="husk" else 2.5}" fill="{col}"/>')
+        s.append(_t(cx, base + 44, f'ไฟ{th}', 13, weight=700))
+        s.append(f'<text x="{cx}" y="{base+62}" font-size="11" text-anchor="middle" fill="var(--muted)" font-style="italic">{pi}aggi</text>')
+    s.append(_t(360, 24, 'ไฟชนิดเดียวกัน — ถูกนับชื่อตามเชื้อที่อาศัยลุก', 13, fill='var(--muted)'))
+    s.append('</svg>'); return ''.join(s)
+
+def seed():
+    """SN 22.54: ดิน = วิญญาณฐิติ ๔ · น้ำ = นันทิราคะ · พืช = วิญญาณพร้อมอาหาร"""
+    W, H = 720, 250
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="พืชห้าชนิดงอกได้เมื่อมีดินและน้ำ" style="width:100%;height:auto;display:block">']
+    for x0, wet, title in ((10, False, 'มีพืช แต่ไม่มีดินไม่มีน้ำ'), (370, True, 'มีพืช มีดิน มีน้ำ')):
+        s.append(f'<rect x="{x0}" y="10" width="340" height="{H-20}" rx="14" fill="var(--panel)" stroke="var(--line)"/>')
+        s.append(_t(x0 + 170, 34, title, 13.5, weight=700, fill='var(--accent)' if wet else 'var(--muted)'))
+        if wet:
+            s.append(f'<rect x="{x0+20}" y="160" width="300" height="56" rx="8" fill="#8a6a45"/>')
+            s.append(f'<path d="M{x0+20},176 q30,-8 60,0 t60,0 t60,0 t60,0 t60,0" stroke="#4f9bd9" stroke-width="4" fill="none"/>')
+            for k in range(5):
+                x = x0 + 60 + k * 56
+                s.append(f'<ellipse cx="{x}" cy="172" rx="8" ry="5" fill="#d9b25a"/><path d="M{x},168 C{x},140 {x-2},120 {x},96" stroke="#5f9a3c" stroke-width="3.5" fill="none"/>'
+                         f'<ellipse cx="{x-10}" cy="112" rx="11" ry="5" transform="rotate(-30 {x-10} 112)" fill="#7dbb4e"/><ellipse cx="{x+10}" cy="100" rx="11" ry="5" transform="rotate(30 {x+10} 100)" fill="#7dbb4e"/>')
+            s.append(_t(x0 + 170, 236, 'งอกงาม ไพบูลย์', 12.5, fill='var(--accent)', weight=700))
+        else:
+            for k in range(5):
+                x = x0 + 60 + k * 56
+                s.append(f'<ellipse cx="{x}" cy="150" rx="9" ry="6" fill="#d9b25a"/>')
+            s.append(_t(x0 + 170, 200, 'ไม่งอกงาม', 12.5, fill='var(--muted)', weight=700))
+    s.append('</svg>'); return ''.join(s)
+
+def field():
+    """AN 3.76: กรรม = นา · วิญญาณ = พืช · ตัณหา = ยาง/ความชุ่ม · ธาตุเลว กลาง ประณีต"""
+    W, H = 720, 260
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="นาสามแปลง: ธาตุเลว กลาง ประณีต คู่กับกามภพ รูปภพ อรูปภพ" style="width:100%;height:auto;display:block">']
+    soils = (('ธาตุอย่างเลว', 'กามภพ', '#7a5a3a'), ('ธาตุอย่างกลาง', 'รูปภพ', '#8f7a52'), ('ธาตุอย่างประณีต', 'อรูปภพ', '#a99b78'))
+    for i, (d, b, col) in enumerate(soils):
+        x0 = 14 + i * 236
+        s.append(f'<polygon points="{x0},200 {x0+220},200 {x0+200},150 {x0+20},150" fill="{col}"/>')
+        for r in range(3):
+            s.append(f'<line x1="{x0+30+r*4}" y1="{162+r*13}" x2="{x0+190-r*4}" y2="{162+r*13}" stroke="#00000033" stroke-width="2"/>')
+        s.append(f'<path d="M{x0+40},170 q35,-7 70,0 t70,0" stroke="#4f9bd9" stroke-width="3" fill="none" opacity=".9"/>')
+        cx = x0 + 110
+        s.append(f'<ellipse cx="{cx}" cy="164" rx="9" ry="6" fill="#e2c062"/><path d="M{cx},160 C{cx},130 {cx-2},110 {cx},86" stroke="#5f9a3c" stroke-width="4" fill="none"/>'
+                 f'<ellipse cx="{cx-12}" cy="104" rx="13" ry="6" transform="rotate(-30 {cx-12} 104)" fill="#7dbb4e"/><ellipse cx="{cx+12}" cy="92" rx="13" ry="6" transform="rotate(30 {cx+12} 92)" fill="#7dbb4e"/>')
+        s.append(_t(cx, 226, d, 13, weight=700)); s.append(_t(cx, 246, '→ ' + b, 13, fill='var(--c)', weight=700))
+    s.append('<rect x="70" y="14" width="580" height="34" rx="17" fill="none" stroke="var(--line)" stroke-width="1.5"/>')
+    s.append(_t(118, 36, 'ทุกแปลง:', 13, fill='var(--muted)', weight=700))
+    s.append('<rect x="170" y="24" width="20" height="14" rx="2" fill="#8a6a44"/>' + _t(242, 36, 'นา = กรรม', 13, weight=700, fill='#a0703c'))
+    s.append('<ellipse cx="326" cy="31" rx="8" ry="5.5" fill="#e2c062"/>' + _t(404, 36, 'พืช = วิญญาณ', 13, weight=700, fill='#5f9a3c'))
+    s.append('<path d="M478,31 q8,-6 16,0 t16,0" stroke="#4f9bd9" stroke-width="3" fill="none"/>' + _t(572, 36, 'ยาง = ตัณหา', 13, weight=700, fill='#3f86c7'))
+    s.append(_t(360, 70, 'ของสัตว์ที่มีอวิชชาเป็นเครื่องกั้น มีตัณหาเป็นเครื่องผูก — ต่างกันที่ธาตุที่ตั้งอยู่', 12, fill='var(--muted)'))
+    s.append('</svg>'); return ''.join(s)
+
+def fuelfire():
+    """SN 12.52: กองไฟที่ยังเติมเชื้อ กับกองไฟที่ไม่เติมเชื้อใหม่"""
+    W, H = 720, 250
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="กองไฟที่มีคนเติมเชื้อลุกนาน กองไฟที่ไม่เติมเชื้อดับไป" style="width:100%;height:auto;display:block">']
+    for x0, burn, title, sub in ((10, True, 'เห็นความพอใจ → ตัณหาเจริญ', 'เติมหญ้า มูลโค ไม้แห้ง เรื่อยๆ → ลุกนาน'), (370, False, 'เห็นโทษ → ตัณหาดับ', 'สิ้นเชื้อเก่า ไม่เติมเชื้อใหม่ → ดับ')):
+        s.append(f'<rect x="{x0}" y="10" width="340" height="{H-20}" rx="14" fill="var(--panel)" stroke="var(--line)"/>')
+        s.append(_t(x0 + 170, 34, title, 14, weight=700, fill='var(--warn)' if burn else 'var(--accent)'))
+        cx = x0 + 170
+        for k in range(5):
+            s.append(f'<rect x="{cx-60+k*6}" y="{178-k*3}" width="{120-k*12}" height="11" rx="5" fill="{"#7a4a24" if burn else "#555"}" transform="rotate({(-1)**k*9} {cx} {184-k*3})"/>')
+        if burn:
+            s.append(_flame(cx, 176, 120, 1.6)); s.append(_flame(cx - 34, 178, 70, .9, .9)); s.append(_flame(cx + 36, 178, 76, .9, .9))
+            s.append(_arrow(x0 + 40, 70, cx - 50, 150, 'var(--muted)', 3)); s.append(_t(x0 + 52, 60, 'เติมเชื้อ', 12, fill='var(--muted)', weight=700))
+        else:
+            for k in range(4):
+                s.append(f'<path d="M{cx-20+k*13},{164} q-10,-25 6,-50 t-4,-40" stroke="var(--muted)" stroke-width="2.4" fill="none" opacity="{.6-k*.1}"/>')
+            s.append(f'<ellipse cx="{cx}" cy="186" rx="44" ry="7" fill="#d97b3a" opacity=".35"/>')
+        s.append(_t(x0 + 170, H - 22, sub, 12.5, fill='var(--muted)'))
+    s.append('</svg>'); return ''.join(s)
+
+def burden():
+    """SN 22.22: ภาระ ผู้แบก การยกภาระ การวางภาระ"""
+    W, H = 720, 270
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="บุคคลแบกภาระคือขันธ์ห้า แล้ววางภาระลง" style="width:100%;height:auto;display:block">']
+    s.append('<line x1="20" y1="226" x2="700" y2="226" stroke="var(--line)" stroke-width="2"/>')
+    # คนแบก
+    cx = 190
+    s.append(f'<g stroke="var(--ink)" stroke-width="6" stroke-linecap="round" fill="none"><path d="M{cx},128 L{cx+6},180 M{cx+6},180 L{cx-14},224 M{cx+6},180 L{cx+30},222 M{cx},140 L{cx-26},116 M{cx},140 L{cx+24},112"/></g><circle cx="{cx-4}" cy="112" r="16" fill="var(--panel)" stroke="var(--ink)" stroke-width="4"/>')
+    for i, t in enumerate(['รูป', 'เวทนา', 'สัญญา', 'สังขาร', 'วิญญาณ']):
+        y = 92 - i * 16
+        s.append(f'<rect x="{cx-60}" y="{y-30}" width="118" height="16" rx="4" fill="color-mix(in srgb,var(--warn) {30+i*8}%, var(--panel))" stroke="var(--warn)" stroke-width="1.2"/>')
+        s.append(_t(cx, y - 18, t, 11.5, weight=700))
+    s.append(_t(cx, 252, 'ผู้แบกภาระ = บุคคล', 13, weight=700))
+    s.append(_t(cx + 120, 44, 'ภาระ = อุปาทานขันธ์ ๕', 13, weight=700, fill='var(--warn)', anchor='start'))
+    s.append(_t(cx + 120, 64, 'การยกภาระขึ้น = ตัณหา', 13, weight=700, fill='var(--buddha)', anchor='start'))
+    s.append(_t(cx + 120, 82, '(กาม · ภว · วิภวตัณหา)', 12, fill='var(--muted)', anchor='start'))
+    # วางภาระ
+    cx2 = 560
+    s.append(f'<g stroke="var(--accent)" stroke-width="6" stroke-linecap="round" fill="none"><path d="M{cx2},128 L{cx2},180 M{cx2},180 L{cx2-16},224 M{cx2},180 L{cx2+16},224 M{cx2},142 L{cx2-24},168 M{cx2},142 L{cx2+24},168"/></g><circle cx="{cx2}" cy="112" r="16" fill="var(--panel)" stroke="var(--accent)" stroke-width="4"/>')
+    for i in range(5):
+        s.append(f'<rect x="{cx2+40}" y="{214-i*7}" width="80" height="7" rx="2" fill="color-mix(in srgb,var(--muted) 40%, var(--panel))"/>')
+    s.append(_t(cx2, 252, 'การวางภาระ = ตัณหาดับไม่เหลือ', 13, weight=700, fill='var(--accent)'))
+    s.append(_t(cx2 - 10, 70, 'ภาระนำมาซึ่งทุกข์', 12, fill='var(--muted)')); s.append(_t(cx2 - 10, 88, 'การวางภาระเป็นสุข', 12, fill='var(--accent)', weight=700))
+    s.append(_arrow(330, 150, 470, 150, 'var(--muted)', 3))
+    s.append('</svg>'); return ''.join(s)
+
+def tree():
+    """SN 12.60/12.55: ต้นไม้ใหญ่ดูดโอชะทางราก กับต้นไม้ที่ถูกตัดรากถอนโคน"""
+    W, H = 720, 260
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="ต้นไม้ใหญ่ดูดโอชะทางรากอยู่ได้นาน ต้นไม้ที่ถูกตัด ผ่า เผา ไม่เกิดอีก" style="width:100%;height:auto;display:block">']
+    s.append('<line x1="20" y1="180" x2="700" y2="180" stroke="#8a6a45" stroke-width="3"/>')
+    cx = 180
+    s.append(f'<rect x="{cx-12}" y="100" width="24" height="80" fill="#7a4a24"/>')
+    for r, dx, dy in ((70, 0, 70), (52, -48, 92), (52, 48, 92), (44, -20, 54), (44, 26, 56)):
+        s.append(f'<circle cx="{cx+dx}" cy="{dy}" r="{r*.7:.0f}" fill="#5f9a3c" opacity=".95"/>')
+    for a in (-70, -40, -12, 15, 42, 72):
+        s.append(f'<path d="M{cx},180 q{a*.6:.0f},20 {a*1.2:.0f},52" stroke="#7a4a24" stroke-width="3" fill="none"/>')
+    for k in range(4):
+        s.append(f'<path d="M{cx-60+k*40},228 L{cx-60+k*40+6},200" stroke="#4f9bd9" stroke-width="2" marker-end="none"/><polygon points="{cx-60+k*40+6},196 {cx-60+k*40+2},204 {cx-60+k*40+10},204" fill="#4f9bd9"/>')
+    s.append(_t(cx, 252, 'รากดูดโอชะขึ้นไปเรื่อยๆ → อยู่ได้นาน', 12.5, weight=700, fill='var(--warn)'))
+    s.append(_t(cx, 20, 'เห็นความพอใจ → ตัณหาเจริญ', 13, weight=700, fill='var(--warn)'))
+    cx2 = 540
+    s.append(f'<rect x="{cx2-12}" y="160" width="24" height="20" fill="#7a4a24"/>')
+    for i in range(4):
+        s.append(f'<rect x="{cx2-70+i*36}" y="{150+i%2*6}" width="30" height="9" rx="3" fill="#7a4a24" transform="rotate({-20+i*14} {cx2-55+i*36} 154)"/>')
+    s.append(_flame(cx2 + 70, 176, 44, .7, .9))
+    for k in range(5):
+        s.append(f'<circle cx="{cx2-40+k*30}" cy="{80-k*6}" r="3" fill="var(--muted)" opacity=".6"/>')
+    s.append(_t(cx2, 252, 'ตัด ขุดราก ผ่า เผา โปรยเถ้า → ไม่เกิดอีก', 12.5, weight=700, fill='var(--accent)'))
+    s.append(_t(cx2, 20, 'เห็นโทษ → ตัณหาดับ', 13, weight=700, fill='var(--accent)'))
+    s.append('</svg>'); return ''.join(s)
+
+def sunbeam():
+    """SN 12.64: แสงอาทิตย์ส่องผ่านหน้าต่างเรือนยอด ตั้งอยู่ที่ฝาตะวันตก → แผ่นดิน → น้ำ → ไม่ตั้งอยู่"""
+    W, H = 760, 300
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="แสงอาทิตย์ส่องเข้าหน้าต่าง ตั้งอยู่ที่ฝาด้านตะวันตก ถ้าไม่มีฝาตั้งที่ดิน ไม่มีดินตั้งที่น้ำ ไม่มีน้ำก็ไม่ตั้งอยู่" style="width:100%;height:auto;display:block">',
+         '<defs><linearGradient id="sbfade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2c94c" stop-opacity=".6"/><stop offset="1" stop-color="#f2c94c" stop-opacity="0"/></linearGradient></defs>']
+    panels = (('มีฝา', 'ตั้งอยู่ที่ฝาด้านตะวันตก', 'wall'), ('ไม่มีฝา', 'ตั้งอยู่ที่แผ่นดิน', 'ground'),
+              ('ไม่มีฝา ไม่มีดิน', 'ตั้งอยู่ที่น้ำ', 'water'), ('ไม่มีฝา ดิน น้ำ', 'ไม่ตั้งอยู่', 'none'))
+    TH = '๑๒๓๔'; dash = 'stroke-dasharray="5 5" opacity=".55"'
+    for i, (cond, res, k) in enumerate(panels):
+        x0 = 8 + i * 188; w = 180
+        s.append(f'<rect x="{x0}" y="8" width="{w}" height="{H-16}" rx="12" fill="var(--panel)" stroke="var(--line)"/>')
+        s.append(f'<circle cx="{x0+18}" cy="26" r="11" fill="var(--g3, #8a7bd8)" opacity=".9"/>' + _t(x0 + 18, 30.5, TH[i], 12, fill='#fff', weight=700))
+        s.append(_t(x0 + w / 2 + 8, 31, cond, 12.5, weight=700, fill='var(--muted)'))
+        # ดวงอาทิตย์ทางตะวันออก (ซ้าย)
+        s.append(f'<circle cx="{x0+16}" cy="92" r="9" fill="#f2c94c"/>' + ''.join(
+            f'<line x1="{x0+16+13*math.cos(a):.1f}" y1="{92+13*math.sin(a):.1f}" x2="{x0+16+18*math.cos(a):.1f}" y2="{92+18*math.sin(a):.1f}" stroke="#f2c94c" stroke-width="2"/>' for a in [j * math.pi / 4 for j in range(8)]))
+        # พื้นดิน และน้ำ
+        gs = '' if k in ('water', 'none') else ''
+        if k in ('water', 'none'):
+            s.append(f'<rect x="{x0+10}" y="182" width="{w-20}" height="22" rx="3" fill="none" stroke="#8a6a45" stroke-width="1.5" {dash}/>')
+        else:
+            s.append(f'<rect x="{x0+10}" y="182" width="{w-20}" height="22" rx="3" fill="#8a6a45"/>')
+        if k == 'none':
+            s.append(f'<rect x="{x0+10}" y="208" width="{w-20}" height="22" rx="3" fill="none" stroke="#4f9bd9" stroke-width="1.5" {dash}/>')
+        else:
+            s.append(f'<rect x="{x0+10}" y="208" width="{w-20}" height="22" rx="3" fill="#3f7fb8" opacity=".85"/><path d="M{x0+16},219 q10,-5 20,0 t20,0 t20,0 t20,0 t20,0 t20,0 t20,0 t20,0" stroke="#bfe0f7" stroke-width="1.5" fill="none"/>')
+        # เรือนยอด: หลังคา ผนังตะวันออก (มีหน้าต่าง) ผนังตะวันตก
+        L, R, top = x0 + 36, x0 + 146, 112
+        s.append(f'<path d="M{L-10},{top} L{(L+R)/2},{top-46} L{R+10},{top}" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round"/>')
+        s.append(f'<line x1="{L}" y1="{top}" x2="{L}" y2="122" stroke="var(--ink)" stroke-width="4"/><line x1="{L}" y1="142" x2="{L}" y2="182" stroke="var(--ink)" stroke-width="4"/>')
+        if k == 'wall':
+            s.append(f'<line x1="{R}" y1="{top}" x2="{R}" y2="182" stroke="var(--ink)" stroke-width="4"/>')
+        else:
+            s.append(f'<line x1="{R}" y1="{top}" x2="{R}" y2="182" stroke="var(--ink)" stroke-width="2" {dash}/>')
+        # ลำแสง
+        if k == 'wall':
+            s.append(f'<polygon points="{L},124 {L},140 {R-2},174 {R-2},150" fill="#f2c94c" opacity=".55"/><ellipse cx="{R-3}" cy="162" rx="5" ry="13" fill="#ffe58a"/>')
+        elif k == 'ground':
+            s.append(f'<polygon points="{L},124 {L},140 {x0+170},181 {x0+158},181" fill="#f2c94c" opacity=".55"/><ellipse cx="{x0+164}" cy="182" rx="10" ry="3.5" fill="#ffe58a"/>')
+        elif k == 'water':
+            s.append(f'<polygon points="{L},124 {L},140 {x0+172},207 {x0+160},207" fill="#f2c94c" opacity=".55"/><ellipse cx="{x0+166}" cy="208" rx="10" ry="3.5" fill="#ffe58a"/>')
+        else:
+            s.append(f'<polygon points="{L},124 {L},140 {x0+176},250 {x0+164},250" fill="url(#sbfade)"/>')
+        s.append(_t(x0 + w / 2, 254, 'แสงตั้งอยู่ที่ไหน', 11, fill='var(--muted)'))
+        s.append(_t(x0 + w / 2, 276, res, 13.5, weight=700, fill='var(--muted)' if k == 'none' else '#c9a227'))
+    s.append(_t(W / 2, H - 1, '', 2))
+    s.append('</svg>'); return ''.join(s)
+
+def _tree(x, base, h=46, r=16, col='#5f9a3c'):
+    return (f'<rect x="{x-2.5}" y="{base-h*0.45}" width="5" height="{h*0.45}" fill="#7a5a3a"/>'
+            f'<circle cx="{x}" cy="{base-h*0.55}" r="{r}" fill="{col}"/><circle cx="{x-r*0.6}" cy="{base-h*0.42}" r="{r*0.7}" fill="{col}"/><circle cx="{x+r*0.6}" cy="{base-h*0.42}" r="{r*0.7}" fill="{col}"/>')
+
+def _walker(cx, base, col='var(--ink)', s=1.0):
+    h = base - 46 * s
+    return (f'<circle cx="{cx}" cy="{h}" r="{6*s}" fill="none" stroke="{col}" stroke-width="2.4"/>'
+            f'<path d="M{cx},{h+6*s} L{cx},{h+26*s} M{cx},{h+12*s} L{cx-9*s},{h+20*s} M{cx},{h+12*s} L{cx+9*s},{h+18*s} M{cx},{h+26*s} L{cx-8*s},{base} M{cx},{h+26*s} L{cx+9*s},{base}" stroke="{col}" stroke-width="2.4" stroke-linecap="round" fill="none"/>')
+
+def _city(x0, y, w, ruined):
+    """กำแพง ป้อม ประตู · ruined = มีรอยพัง สีจาง"""
+    col = 'var(--muted)' if ruined else 'var(--ink)'
+    op = ' opacity=".55"' if ruined else ''
+    s = [f'<g{op}>']
+    s.append(f'<rect x="{x0}" y="{y-38}" width="{w}" height="38" fill="none" stroke="{col}" stroke-width="2.6"/>')
+    for i in range(int(w // 12)):
+        s.append(f'<rect x="{x0 + i*12 + 2}" y="{y-44}" width="7" height="6" fill="{col}"/>')
+    for tx in (x0 - 8, x0 + w - 8):
+        s.append(f'<rect x="{tx}" y="{y-62}" width="16" height="62" fill="var(--panel)" stroke="{col}" stroke-width="2.6"/><path d="M{tx-2},{y-62} L{tx+8},{y-76} L{tx+18},{y-62}" fill="{col}"/>')
+    gx = x0 + w / 2
+    s.append(f'<path d="M{gx-10},{y} L{gx-10},{y-20} Q{gx},{y-30} {gx+10},{y-20} L{gx+10},{y}" fill="var(--panel)" stroke="{col}" stroke-width="2.4"/>')
+    if ruined:
+        s.append(f'<path d="M{x0+18},{y-38} l8,10 l-6,8 l9,10" stroke="var(--panel)" stroke-width="5" fill="none"/><path d="M{x0+w-30},{y-44} l6,14 l-7,10" stroke="var(--panel)" stroke-width="5" fill="none"/>')
+    s.append('</g>'); return ''.join(s)
+
+def city():
+    """SN 12.65: ทางเก่าในป่า → เมืองเก่า → สร้างเมืองขึ้นใหม่ เจริญ คนมาก"""
+    W, H = 760, 290
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="บุรุษพบทางเก่าในป่า เดินตามไปพบเมืองเก่า แล้วพระราชาสร้างเมืองขึ้นจนเจริญ" style="width:100%;height:auto;display:block">']
+    heads = (('๑', 'เที่ยวไปในป่า พบทางเก่า', 'ที่คนก่อนๆ เคยเดิน'), ('๒', 'เดินตามทาง พบเมืองเก่า', 'มีสวน ป่า สระ เชิงเทิน'), ('๓', 'ทูลพระราชา สร้างเมืองขึ้น', 'ต่อมาเจริญ มีคนมาก'))
+    for i, (n, t1, t2) in enumerate(heads):
+        x0 = 8 + i * 250
+        s.append(f'<rect x="{x0}" y="8" width="244" height="{H-16}" rx="12" fill="var(--panel)" stroke="var(--line)"/>')
+        s.append(f'<circle cx="{x0+18}" cy="27" r="11" fill="#8a7bd8"/>' + _t(x0 + 18, 31.5, n, 12, fill='#fff', weight=700))
+        s.append(_t(x0 + 132, 31, t1, 13, weight=700, fill='var(--ink)'))
+        s.append(_t(x0 + 122, H - 20, t2, 12, fill='var(--muted)'))
+    # ทางเก่า: เส้นประต่อเนื่องทั้งสามช่อง
+    s.append('<path d="M20,232 C90,226 140,214 190,222 S300,236 330,226" stroke="#b08a5a" stroke-width="7" fill="none" stroke-dasharray="2 9" stroke-linecap="round"/>')
+    s.append('<path d="M330,226 L380,224" stroke="#b08a5a" stroke-width="7" fill="none" stroke-dasharray="2 9" stroke-linecap="round"/>')
+    s.append('<path d="M530,232 L620,226" stroke="#b08a5a" stroke-width="7" fill="none" stroke-dasharray="2 9" stroke-linecap="round" opacity=".8"/>')
+    # ช่อง ๑ ป่าทึบ
+    for x, b, h, r in ((36, 196, 60, 18), (80, 176, 56, 17), (150, 186, 66, 20), (205, 172, 50, 15), (232, 200, 58, 16), (118, 206, 44, 14)):
+        s.append(_tree(x, b, h, r, '#4f8a37'))
+    s.append(_walker(110, 232))
+    s.append(_t(150, 252, 'ทางเก่า', 11, fill='#b08a5a', weight=700))
+    # ช่อง ๒ เมืองเก่า (ร้าง)
+    s.append(_city(312, 200, 120, True))
+    s.append(_tree(282, 214, 40, 12, '#6a9a4f') + _tree(468, 214, 40, 12, '#6a9a4f'))
+    s.append('<ellipse cx="430" cy="226" rx="26" ry="7" fill="#3f7fb8" opacity=".7"/><circle cx="424" cy="224" r="3" fill="#e79bb4"/><circle cx="437" cy="227" r="3" fill="#e79bb4"/>')
+    s.append(_walker(352, 238, s=0.8))
+    # ช่อง ๓ เมืองที่สร้างขึ้น
+    s.append(_city(572, 200, 130, False))
+    for hx in (590, 615, 640, 665):
+        s.append(f'<rect x="{hx}" y="134" width="18" height="16" fill="#c98a4b"/><path d="M{hx-3},134 L{hx+9},124 L{hx+21},134" fill="#a0503a"/>')
+    s.append('<path d="M637,96 L637,124" stroke="var(--ink)" stroke-width="2"/><path d="M637,96 L655,102 L637,108" fill="#e0b13a"/>')
+    for k, px in enumerate((540, 556, 712, 728, 600, 676)):
+        s.append(_walker(px, 236, col='var(--accent)', s=0.55))
+    s.append('</svg>'); return ''.join(s)
+
+def firesticks():
+    """SN 12.62: ไม้สองอันครูดสีกัน ไออุ่นเกิด · แยกไม้ออก ไออุ่นดับ สงบ"""
+    W, H = 720, 230
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="ไม้สองอันครูดสีกันเกิดไออุ่น แยกไม้ออกไออุ่นดับ" style="width:100%;height:auto;display:block">']
+    for x0, title, sub, on in ((10, 'ไม้สองอันครูดสีกัน', 'ไออุ่นเกิด ความร้อนบังเกิด', True), (370, 'แยกไม้ทั้งสองออกจากกัน', 'ไออุ่นที่เกิดจากการนั้น ดับ สงบ', False)):
+        s.append(f'<rect x="{x0}" y="10" width="340" height="{H-20}" rx="14" fill="var(--panel)" stroke="var(--line)"/>')
+        s.append(_t(x0 + 170, 36, title, 14, weight=700, fill='#e07a3a' if on else 'var(--muted)'))
+        s.append(_t(x0 + 170, H - 24, sub, 12.5, fill='#e07a3a' if on else 'var(--muted)', weight=700))
+        cx = x0 + 170
+        if on:
+            s.append(f'<rect x="{cx-120}" y="138" width="240" height="18" rx="6" fill="#8a6a45" transform="rotate(-4 {cx} 147)"/>')
+            s.append(f'<rect x="{cx-14}" y="70" width="20" height="78" rx="6" fill="#a07a50" transform="rotate(18 {cx} 140)"/>')
+            s.append(_flame(cx + 6, 140, 50, 0.9, 0.95))
+            for k in range(3):
+                s.append(f'<path d="M{cx-60+k*18},120 q-6,-10 0,-20 t0,-20" stroke="#f2a65a" stroke-width="2" fill="none" opacity=".7"/>')
+            s.append(_arrow(cx - 70, 92, cx - 34, 92, '#a07a50', 3) + _arrow(cx + 70, 92, cx + 34, 92, '#a07a50', 3))
+        else:
+            s.append(f'<rect x="{cx-140}" y="146" width="120" height="18" rx="6" fill="#8a6a45" opacity=".8"/>')
+            s.append(f'<rect x="{cx+40}" y="96" width="20" height="78" rx="6" fill="#a07a50" opacity=".8" transform="rotate(10 {cx+50} 135)"/>')
+            for k in range(3):
+                s.append(f'<path d="M{cx-12+k*12},130 q-5,-8 0,-16 t0,-16" stroke="var(--muted)" stroke-width="1.6" fill="none" opacity=".45"/>')
+    s.append('</svg>'); return ''.join(s)
+
+def pot():
+    """SN 12.51: ยกหม้อร้อนจากเตาเผา วางบนพื้นเรียบ ไออุ่นสงบ ณ ที่นั้น เหลือแต่กระเบื้อง"""
+    W, H = 720, 240
+    s = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="หม้อร้อนจากเตาเผา วางบนพื้นเรียบ ไออุ่นหายไป เหลือกระเบื้องหม้อ" style="width:100%;height:auto;display:block">']
+    for x0, title, sub, on in ((10, 'ยกหม้อร้อนออกจากเตาเผา', 'วางบนพื้นที่เรียบ', True), (370, 'ไออุ่นสงบลง ณ ที่นั้นเอง', 'กระเบื้องหม้อยังเหลืออยู่', False)):
+        s.append(f'<rect x="{x0}" y="10" width="340" height="{H-20}" rx="14" fill="var(--panel)" stroke="var(--line)"/>')
+        s.append(_t(x0 + 170, 36, title, 14, weight=700, fill='#e07a3a' if on else 'var(--muted)'))
+        s.append(_t(x0 + 170, H - 24, sub, 12.5, fill='var(--muted)', weight=700))
+        s.append(f'<line x1="{x0+30}" y1="186" x2="{x0+310}" y2="186" stroke="#8a6a45" stroke-width="4"/>')
+    # เตาเผา + หม้อร้อน
+    s.append('<path d="M40,186 L40,120 Q75,84 110,120 L110,186 Z" fill="#7a5a3a"/><path d="M60,186 L60,160 Q75,146 90,160 L90,186 Z" fill="#2a1d14"/>' + _flame(75, 184, 24, 0.5, 0.9))
+    s.append('<path d="M210,186 C186,186 178,160 188,142 C192,134 200,130 204,126 L236,126 C240,130 248,134 252,142 C262,160 254,186 230,186 Z" fill="#c8693a"/><rect x="202" y="118" width="36" height="9" rx="3" fill="#b05a30"/>')
+    for k in range(3):
+        s.append(f'<path d="M{208+k*12},112 q-6,-10 0,-20 t0,-20" stroke="#f2a65a" stroke-width="2" fill="none" opacity=".8"/>')
+    s.append(_arrow(120, 140, 176, 152, '#a07a50', 3))
+    # กระเบื้องที่เหลือ เย็นแล้ว
+    s.append('<path d="M560,186 C536,186 528,160 538,142 C542,134 550,130 554,126 L586,126 C590,130 598,134 602,142 C612,160 604,186 580,186 Z" fill="#9a8a7a" opacity=".75"/><rect x="552" y="118" width="36" height="9" rx="3" fill="#8a7a6a" opacity=".75"/>')
+    s.append('<path d="M548,150 l10,8 l-4,10 M590,140 l-6,12 l8,8" stroke="var(--panel)" stroke-width="2" fill="none"/>')
+    s.append(_t(580, 104, 'เย็น', 13, fill='#4f9bd9', weight=700))
+    s.append('</svg>'); return ''.join(s)

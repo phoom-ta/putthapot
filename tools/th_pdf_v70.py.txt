@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""v70: แก้ข้อความเพี้ยนจาก PDF ทั้งคลัง (รักษาความยาว ตำแหน่งอักษรไม่เลื่อน)
+(๑) "าํ" (สระอา + นิคหิต) → "ำ" + ZWSP
+(๒) วรรณยุกต์ที่อยู่หน้าสระล่าง (ุ ู) ซึ่งผิดลำดับเสมอ: เลือกระหว่าง ก. ย้ายกลับไปพยางค์หน้า (ทีสุ่ด → ที่สุด)
+    กับ ข. ไว้ที่พยางค์เดิมหลังสระล่าง โดยนับรูปที่ถูกลำดับในคลังเอง เลือกเมื่อรูปหนึ่งพบมากกว่าอีกรูป ≥5 เท่าและ ≥3 ครั้ง
+(๓) เฉพาะคำ: ผพู้ิ → ผู้พิ · โกสัมีพ → โกสัมพี · เดีย รัจ → เดีย(ZWSP)รัจ
+ใช้: th_pdf_v70.py <data dir> [--write]"""
+import json,sys,re
+from collections import Counter
+D=sys.argv[1]; W='--write' in sys.argv
+TONE='่้๊๋'; LOW='ุู'; UPV='ิีึืุูั'
+V={v:json.load(open(f'{D}/th-v{v:02d}.json')) for v in range(9,26)}
+ALL='\n'.join(t['x'] for T in V.values() for t in T)
+cnt={}
+def C(s):
+    if s not in cnt: cnt[s]=ALL.count(s)
+    return cnt[s]
+SPEC=[('ผพู้ิ','ผู้พิ'),('โกสัมีพ','โกสัมพี'),('เดีย รัจ','เดีย​รัจ')]
+rx=re.compile(f'([ก-ฮ])([{UPV}]?)([ก-ฮ])([{TONE}])([{LOW}])')
+tot=Counter(); left=Counter(); SAMP=[]
+for v,T in V.items():
+    for t in T:
+        x=t['x']
+        for a,b in SPEC:
+            assert len(a)==len(b); n=x.count(a)
+            if n: tot[a]+=n; x=x.replace(a,b)
+        n=x.count('าํ')
+        if n: tot['าํ']+=n; x=x.replace('าํ','ำ​')
+        def fix(m):
+            c1,v1,c2,tn,lw=m.groups()
+            ctx_r=x[m.end():m.end()+2]
+            A=c1+v1+tn+c2+lw if v1 else None          # ก. วรรณยุกต์ของพยางค์หน้า
+            B=c1+v1+c2+lw+tn                          # ข. วรรณยุกต์ของพยางค์นี้
+            ca=C(A+ctx_r) if A else 0; cb=C(B+ctx_r)
+            if A and ca>=3 and ca>=5*cb: tot['tone→หน้า']+=1; SAMP.append((m.group(0)+ctx_r,A)); return A
+            if cb>=3 and cb>=5*ca: tot['tone→หลัง']+=1; SAMP.append((m.group(0)+ctx_r,B)); return B
+            ca=C(A) if A else 0; cb=C(B)             # ลองซ้ำโดยไม่ดูอักษรถัดไป
+            if A and ca>=3 and ca>=5*cb: tot['tone→หน้า']+=1; SAMP.append((m.group(0)+ctx_r,A)); return A
+            if cb>=3 and cb>=5*ca: tot['tone→หลัง']+=1; SAMP.append((m.group(0)+ctx_r,B)); return B
+            left[m.group(0)+ctx_r]+=1; return m.group(0)
+        x=rx.sub(fix,x)
+        t['x']=x
+from collections import Counter as _C; print(dict(tot)); print('ตัวอย่าง:',_C(a+'→'+b for a,b in SAMP).most_common(40)); print('ไม่แก้ (ไม่แน่ใจ):',sum(left.values()),left.most_common(15))
+if W:
+    for v,T in V.items(): json.dump(T,open(f'{D}/th-v{v:02d}.json','w'),ensure_ascii=False,separators=(',',':'))

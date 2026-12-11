@@ -1,0 +1,20 @@
+"""v53 แก้ PDF เพี้ยนที่เหลือในฉบับหลวง โดยรักษาความยาวข้อความ (ตำแหน่งสีผู้พูดและหมายเหตุไม่เลื่อน)
+- ให่ม → ใหม่ (วรรณยุกต์เคลื่อน ความยาวเท่าเดิม)
+- วญิ ญาณ → วิญญาณ · ตณั หา → ตัณหา · ผยู้ั/ผยู้ิ → ผู้ยั/ผู้ยิ  (สระเคลื่อน + ช่องว่างแทรก: ย้ายช่องว่างเป็น U+200B ท้ายคำ)
+ใช้: python3 -I th_pdf_v53.py <data dir> [--write]"""
+import json,sys,collections
+D=sys.argv[1]; W='--write' in sys.argv
+Z='​'
+REP=[('ให่ม','ใหม่'),('วญิ ญาณ','วิญญาณ'+Z),('ตณั หา','ตัณหา'+Z),('ผยู้ั','ผู้ยั'),('ผยู้ิ','ผู้ยิ'),('ผยู้','ผู้ย')]
+c=collections.Counter()
+for v in range(9,26):
+    f=f'{D}/th-v{v:02d}.json'; T=json.load(open(f)); ch=0
+    for u in T:
+        x=u['x']
+        for a,b in REP:
+            assert len(a)==len(b),(a,b)
+            n=x.count(a)
+            if n: c[a]+=n; x=x.replace(a,b); ch+=n
+        u['x']=x
+    if W and ch: json.dump(T,open(f,'w'),ensure_ascii=False,separators=(',',':'))
+print(dict(c))

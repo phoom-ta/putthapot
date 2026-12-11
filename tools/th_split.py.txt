@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""v69: แยกหน่วยไทยที่ฉบับหลวงรวมหลายสูตรไว้ (หัวสูตรอยู่กลางข้อความ) — หน่วยใหม่ต่อท้ายไฟล์ th-vNN เลขหน่วยเดิมไม่เลื่อน
+ตัดป้ายผู้พูด (spk-vNN และ spkbase-vNN) ตามจุดแยก · ปรับ index (th, tt, how) · ลบคีย์ segmap ของหน่วยเดิม (ให้รัน segmap2 ใหม่เฉพาะสูตร)
+ใช้: th_split.py <data dir> <work dir> [--write]"""
+import json,sys
+D,WK=sys.argv[1],sys.argv[2]; W='--write' in sys.argv
+# (เล่ม, หน่วย, [(ข้อความหัวที่ตัด, ข้อความที่หน่วยใหม่เริ่ม, ชื่อไทย, [สูตร], [ข้อ], [หน้า])]), สูตรของส่วนแรก
+SPL=[(16,66,['sn13.1'],[('๒. โปกขรณีสูตร','[๓๑๓]','โปกขรณีสูตร',['sn13.2'],[313,314],[130,131])]),
+     (17,103,['sn22.105'],[('๔. ปริญเญยยตสูร','ว่าด้วยธรรมที่ควรกำหนดรู้','ปริญเญยยสูตร',['sn22.106'],[289,292],[152,152]),
+                         ('๕. สมณสูตร ๑','ว่าด้วยผู้ไม่ควรและผู้ควร','สมณสูตรที่ ๑',['sn22.107'],[293,294],[152,153])]),
+     (18,139,['sn35.165'],[('สักกายทิฏฐิสูตร\n[๒๕๕]','[๒๕๕]','สักกายทิฏฐิสูตร',['sn35.166'],[255,255],[153,153])])]
+FIX_SC={(17,105):['sn22.109']}   # หน่วยโสตาปันนสูตร เดิมจับ sn22.106 ด้วย
+pre='sn'; I=json.load(open(f'{D}/{pre}-index.json')); IX={m['id']:m for m in I}
+SG=json.load(open(f'{WK}/segmap-sn.json'))
+def cut(rs,a,b):
+    out=[]
+    for s,e,l in rs:
+        s2,e2=max(s,a),min(e,b)
+        if e2>s2: out.append([s2-a,e2-a,l])
+    return out
+for v,u,first,parts in SPL:
+    T=json.load(open(f'{D}/th-v{v:02d}.json')); X=T[u]['x']
+    SP=json.load(open(f'{D}/spk-v{v:02d}.json')); SB=json.load(open(f'{WK}/spkbase-v{v:02d}.json'))
+    cuts=[]
+    for head,start,tt,sids,k,pg in parts:
+        c=X.index(head); s=X.index(start,c); cuts.append((c,s,tt,sids,k,pg))
+    bounds=[(0,cuts[0][0])]+[(cuts[i][1], cuts[i+1][0] if i+1<len(cuts) else len(X)) for i in range(len(cuts))]
+    sp0,sb0=SP.get(str(u),[]),SB.get(str(u),[])
+    new=[]
+    for i,(a,b) in enumerate(bounds):
+        if i==0:
+            T[u]['x']=X[a:b]; T[u]['sc']=first; T[u]['k']=[T[u]['k'][0],parts[0][4][0]-1]
+            SP[str(u)]=cut(sp0,a,b); SB[str(u)]=cut(sb0,a,b); nu=u
+        else:
+            c,s,tt,sids,k,pg=cuts[i-1]
+            T.append({'t':tt,'pg':pg,'k':k,'x':X[a:b],'sc':sids}); nu=len(T)-1
+            SP[str(nu)]=cut(sp0,a,b); SB[str(nu)]=cut(sb0,a,b)
+            for sid in sids:
+                IX[sid]['th']=[v,[nu]]; IX[sid]['tt']=tt; IX[sid]['how']='title'
+        new.append((nu,a,b))
+        print(v,u,'→',nu,b-a,repr(X[a:a+40]),'…',repr(X[max(a,b-25):b]))
+    for key in [k for k,o in SG.items() if o['v']==v and o['u']==u]: del SG[key]
+    if W:
+        json.dump(T,open(f'{D}/th-v{v:02d}.json','w'),ensure_ascii=False,separators=(',',':'))
+        json.dump(SP,open(f'{D}/spk-v{v:02d}.json','w'),ensure_ascii=False,separators=(',',':'))
+        json.dump(SB,open(f'{WK}/spkbase-v{v:02d}.json','w'),ensure_ascii=False,separators=(',',':'))
+for (v,u),sc in FIX_SC.items():
+    T=json.load(open(f'{D}/th-v{v:02d}.json')); T[u]['sc']=sc
+    for key in [k for k,o in SG.items() if o['v']==v and o['u']==u]: del SG[key]
+    if W: json.dump(T,open(f'{D}/th-v{v:02d}.json','w'),ensure_ascii=False,separators=(',',':'))
+if W:
+    json.dump(I,open(f'{D}/{pre}-index.json','w'),ensure_ascii=False,separators=(',',':'))
+    json.dump(SG,open(f'{WK}/segmap-sn.json','w'),ensure_ascii=False,separators=(',',':'))
+for sid in ('sn13.1','sn13.2','sn22.105','sn22.106','sn22.107','sn22.109','sn35.165','sn35.166'): print(sid,IX[sid]['th'],IX[sid]['tt'])

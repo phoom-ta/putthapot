@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+"""สร้างฐานพุทธพจน์จาก SuttaCentral bilara-data (บาลี Mahāsaṅgīti + อังกฤษ Sujato)
+และติดป้ายผู้พูดอัตโนมัติระดับท่อน (status = auto)
+
+ใช้: python3 -I build.py <bilara-data dir> <nikaya เช่น sn> <out dir>
+
+ผลลัพธ์ต่อท่อน (segment):
+  i  = รหัสท่อน เช่น sn12.61:2.1
+  p  = บาลี
+  e  = อังกฤษ (Sujato)
+  s  = ผู้พูด: 'B' พระพุทธเจ้า, 'N' ผู้เล่า/บทนำ, 'H' หัวเรื่อง, หรือชื่อผู้พูดอื่น (ข้อความ)
+  l  = ระดับ: 'A' (พระพุทธเจ้าตรัส), 'B?' (คำผู้อื่นที่มีสัญญาณการรับรอง ต้องตรวจ), '' อื่น ๆ
+  q  = 1 ถ้าอยู่ในคำพูดซ้อน (ผู้พูดยกคำของผู้อื่น/ทัศนะมาอ้าง)
+  r  = เลขอ้างอิงฉบับพิมพ์ (pts / sya = ฉบับสยามรัฐ) ถ้ามี
+หลักการเดา (heuristics) ดู README ในหน้า
+"""
+import json, os, re, sys, glob
+
+BUDDHA_SUBJ = re.compile(r"^(the )?(buddha|blessed one|teacher|realized one|holy one)\b", re.I)
+SPEECH_VERB = re.compile(r"\b(said|says|say|saying|asked|asks|asking|replied|answered|addressed|told|spoke|recited|reciting|declared|exclaimed|exclaiming|explained|added|questioned|responded|uttered|announced|instructed|continued|thought|thinks|thinking|wondered|reflected|considered|misconception|complaining|complained|grumbling|objecting|criticizing|praising|praised|extolled|celebrated|honored him with|cried|shouting|shouted|discussing|chanting|proclaiming|proclaimed|sang|scolded|reviled|abused|heard(?=\s*:)|came up among them|gave (?:this|a|the following) (?:Dhamma )?talk)\b", re.I)
+LEAD = re.compile(r"^(then|so|and|but|now|meanwhile|there|at that time|thereupon|when he had said this|when this was said|when he said this)[, ]+", re.I)
+
+
+def natkey(fn):
+    b = os.path.basename(fn).split('_')[0]
+    nums = re.findall(r"\d+", b)
+    return [int(n) for n in nums]
+
+
+NAME_RE = re.compile(r"(Venerable [^\s,]+(?: of the [^\s,]+| the [^\s,]+| [A-ZĀĪŪṬḌṄÑḶ][^\s,]+)?"
+    r"|King [^,]+?(?= said| went| approached| asked|,|$)"
+    r"|Māra the Wicked|Māra"
+    r"|(?i:the |a |another |several |some |one |that |this )(?:glorious |young |certain )*(?:deity|deities|godling|divinity|native spirit|spirit|brahmin|wanderers?|householder|mendicants?|nun|monk|chamberlains?|chief|lay follower|ascetic|student)\b[^,]*?(?=,| went| approached| said| asked| replied| then| who|$)"
+    r"|[A-ZĀĪŪṬḌṄÑḶ][^\s,]+(?: the [^\s,]+)?)")
+NOT_NAMES = {'Saying', 'Hearing', 'Approving', 'Thinking', 'Then', 'So', 'Seated', 'Sitting', 'Standing', 'When', 'And', 'But', 'At', 'In', 'There', 'Now', 'Sir', 'This', 'That', 'Having', 'One', 'Once', 'After', 'Meanwhile', 'He', 'She', 'They', 'The', 'For', 'While', 'Buddha', 'Blessed', 'Teacher', 'Realized', 'Holy', 'It', 'If', 'What', 'How', 'Why', 'Even', 'Not', 'Thus', 'Since', 'Some', 'Many', 'All', 'Later', 'Soon', 'Just', 'Here', 'Good', 'Yes', 'No', 'Grove', 'Bamboo', 'Kosalans', 'Before', 'Looking', 'Taking', 'Walking', 'Mango', 'Hall', 'Park', 'Monastery', 'Hearing', 'Squirrels’', 'Feeding', 'Deer', 'Peak', 'Vulture’s', 'Teacher’s', 'Pavilion', 'Gabled', 'Great', 'Wood', 'Banyan', 'Ghosita’s', 'East', 'Eastern', 'Migāra’s', 'Mother', 'Observing', 'Seeing', 'Reverend', 'Sirs', 'Mendicants', 'Monks', 'Householder', 'Brahmin', 'Saṅgha', 'Several', 'Grasping', 'Standing', 'Kosalan', 'Magadhan', 'Sālā', 'Mithilā', 'Knowing', 'Acknowledging', 'Eventually', 'Prince', 'Queen', 'Verañjā', 'Naḷakapāna', 'Gulissāni', 'Avoiding', 'Coming', 'Going', 'Leaving', 'Rising', 'Getting', 'Realizing', 'Remembering', 'Welcome', 'Well', 'Please', 'Listen', 'Sirs', 'Master', 'Worthy', 'Great', 'Dear', 'Lady', 'Madam', 'Friend', 'Friends', 'Your', 'My', 'Our', 'We', 'You', 'I', 'Afterwards', 'Chicken', 'Nut', 'Monastery', 'Rā', 'Licchavi'}
+
+
+def find_name(prefix, last=False):
+    found = None
+    for m in NAME_RE.finditer(prefix):
+        nm = m.group(0).strip()
+        if nm.split()[0] in NOT_NAMES or nm.startswith('Buddha') or re.match(r"^[A-Z][a-z]+ing$", nm.split()[0]):
+            continue
+        nm = nm.rstrip(':;.')
+        if re.match(r"(Sāvatthī|Rājagaha|Jeta|Anāthapiṇḍika|Vesālī|Kosambī|Bārāṇasī|Isipatana|Kapilavatthu)", nm):
+            continue
+        nm = re.split(r" (?:was|were|is|are|had|has|who|staying|living|and) |\. ", nm)[0]
+        if not last:
+            return nm[:50]
+        found = nm[:50]
+    return found
+
+
+def is_buddha_subject(prefix):
+    for m in re.finditer(r"\b(the )?(Buddha|Blessed One|Teacher|Holy One|Realized One)\b", prefix):
+        before = prefix[max(0, m.start() - 22):m.start()]
+        if re.search(r"(to|approached|asked|told|addressed|questioned|greeted|with|visited|of|before|near|for|around|circled|praised|honored|thanked)\s+$", before):
+            continue
+        return True
+    return False
+
+
+def fold_ascii(t):
+    import unicodedata
+    return ''.join(c for c in unicodedata.normalize('NFD', t or '') if not unicodedata.combining(c)).lower()
+
+
+def norm(n):
+    return re.sub(r"^(Venerable|the venerables?|the layman|the laywoman|the nun|the householder|the wanderer|the brahmin|the student|King|Queen|Prince) ", '', n or '', flags=re.I).strip()
+
+
+def participants_of(text):
+    out = []
+    for m in NAME_RE.finditer(text):
+        nm = m.group(0).strip().rstrip(':;.')
+        if nm.split()[0] in NOT_NAMES or nm.startswith('Buddha') or re.match(r"^[A-Z][a-z]+ing$", nm.split()[0]):
+            continue
+        if not re.match(r"^(Venerable |King |Māra|[A-ZĀĪŪṬḌṄÑḶ]|(?:a|the|that) (?:certain )?(?:monk|mendicant|nun|brahmin|householder|wanderer))", nm):
+            continue
+        if re.search(r"\b(in|at|near|from|of|for|around|towards?|through|via)\s+(the )?$", text[max(0, m.start() - 12):m.start()]):
+            continue
+        if re.match(r"(Sāvatthī|Rājagaha|Jeta|Anāthapiṇḍika|Vesālī|Kosambī|Bārāṇasī|Isipatana|Kapilavatthu)", nm):
+            continue
+        nm = re.split(r" (?:was|were|is|are|had|has|who|staying|living|and) |\. ", nm)[0][:50]
+        if norm(nm) and all(norm(x) != norm(nm) for x in out):
+            out.append(nm)
+    return out
+
+
+def last_subject(narr):
+    """ประธานของประโยคบรรยายก่อนหน้า (สำหรับสรรพนาม he/she)"""
+    sents = [x for x in re.split(r"(?<=[.!?:])\s+", narr.strip()) if x.strip()]
+    for s0 in reversed(sents[:-1]):
+        s1 = s0.strip()
+        for _ in range(3):
+            s2 = LEAD.sub('', s1)
+            if s2 == s1:
+                break
+            s1 = s2
+        s1 = re.sub(r"^(in the (late afternoon|morning|evening)|after the meal|at that time|on return from almsround)[, ]+", '', s1, flags=re.I)
+        if re.match(r"^(he|she|they)\b", s1, re.I):
+            continue
+        if BUDDHA_SUBJ.match(s1):
+            return 'B'
+        nm = find_name(s1[:80])
+        if nm:
+            return 'B' if BUDDHA_SUBJ.match(nm) else nm
+    return None
+
+
+VOC_NOUN = re.compile(r"^(?:Yes, |No, |Well, |Well then, |So, |Indeed, |Certainly, |There (?:is|are|would|will), |That’s right, |Good, )?(great king|your majesty|householders?|brahmins?|student|prince|wanderer|layman|laywoman|sister|nun|(?:reverend|worthy|honorable|master|good|venerable|dear|mister|my dear) ([A-ZĀĪŪṬḌṄÑḶ][\wāīūṭḍṅñḷṁ]+)|([A-ZĀĪŪṬḌṄÑḶ][\wāīūṭḍṅñḷṁ]+))[,!?]", re.I)
+
+
+def vocative_target(content, parts):
+    """ถ้าคำพูดขึ้นต้นด้วยคำเรียกผู้ฟัง คืนชื่อผู้ร่วมสนทนาที่ถูกเรียก"""
+    m = VOC_NOUN.match(content.strip())
+    if not m:
+        return None
+    w = (m.group(2) or m.group(3) or m.group(1)).lower()
+    w = {'great king': 'king', 'your majesty': 'king', 'householders': 'householder', 'brahmins': 'brahmin'}.get(w, w)
+    if m.group(3) and m.group(3) in NOT_NAMES:
+        return None
+    for pp in parts:
+        if w in pp.lower().split() or w == norm(pp).lower() or (len(w) >= 4 and w in norm(pp).lower()):
+            return pp
+    return None
+
+
+def buddha_in(t):
+    return bool(re.search(r"\b(the Buddha|Blessed One|the Teacher|Realized One)\b", t))
+
+
+def subject_of(narr):
+    """คืน ('B'|ชื่อ|'?pron'|'?'|None) จากข้อความบรรยายก่อนคำพูด"""
+    t = narr.strip().rstrip(':,').strip()
+    if not t or not SPEECH_VERB.search(t):
+        return None
+    sents = re.split(r"(?<=[.!?])\s+", t)
+    sent = None
+    for s in reversed(sents):
+        if re.match(r"^(that is|this is|that’s) what\b", s.strip(), re.I):
+            continue
+        if re.search(r"\btold (him|her|them|the Buddha)\b[^.]*\b(what had happened|all this|about this|the news|everything|what they had been talking about)", s, re.I):
+            if s is sents[-1] and re.search(r"\b(went (up )?to|approached|came to) the Buddha\b|\btold the Buddha\b", s):
+                return 'B'
+            continue
+        if re.search(r"\bheard (what|about|that)\b", s, re.I):
+            continue
+        if re.match(r"^(said|replied|answered|asked|added|they replied|he replied|she replied)\b", s.strip(), re.I):
+            # เศษคำบอกผู้พูดท้ายคำพูดก่อนหน้า ไม่ใช่คำบอกผู้พูดของคำพูดถัดไป
+            continue
+        if SPEECH_VERB.search(s):
+            sent = s
+            break
+    if sent is None:
+        return None
+    s = sent.strip()
+    for _ in range(3):
+        s2 = LEAD.sub('', s)
+        if s2 == s:
+            break
+        s = s2
+    v = SPEECH_VERB.search(s)
+    if v is None:
+        return None
+    prefix = s[:v.start()]
+    if re.search(r"came up among them", s):
+        mm = re.search(r"\b((?:several|some|many|the|those|five) (?:senior )?(?:mendicants|monks|nuns|kings|brahmins|wanderers|deities|gods))\b", narr)
+        return mm.group(1) if mm else 'those present'
+    if is_buddha_subject(prefix):
+        return 'B'
+    ps = prefix.strip()
+    if re.match(r"^they\b", ps, re.I):
+        return '?they'
+    if re.match(r"^(he|she)\b", ps, re.I):
+        return '?pron'
+    m0 = re.match(r"^((?:his|her|their|the|a|an|another|several|some|one|that|this|two|three|four|five|many|all the) [^,]+?)(?= said| asked| replied| addressed| told| spoke| recited| thought| went| approached| came| stood| sat|,|$)", ps)
+    if m0 and not BUDDHA_SUBJ.match(m0.group(1)):
+        return re.split(r" and |\. | who | was | were | had ", m0.group(1))[0][:50]
+    nm = None
+    mv = re.search(r"\b(went|approached|came|stood|sat|got up|rose|returned|arrived)\b", prefix)
+    if mv and re.match(r"^\s*(not long after|soon after|after|when|while|as soon as|once)\b", prefix, re.I):
+        # ประธานของประโยคหลัก = ชื่อสุดท้ายก่อนกริยาเคลื่อนไหว (เช่น "after Ānanda had left, Māra … went up")
+        nm = find_name(prefix[:mv.start()], last=True)
+    if not nm:
+        nm = find_name(prefix)
+    if nm:
+        return 'B' if BUDDHA_SUBJ.match(nm) else nm
+    return '?pron'
+
+
+def post_attrib(after):
+    """คำบรรยายสั้น ๆ หลังปิดคำพูด เช่น 'they replied.' / ', said Venerable Ānanda.'"""
+    t = after.strip().lstrip(',').strip()
+    t = re.split(r"(?<=[.!?])\s+", t)[0] if t else t
+    if not t or len(t) > 90 or not SPEECH_VERB.search(t):
+        return None
+    m = re.match(r"^(?:said|replied|answered|asked)\s+(.+?)[.,]?$", t, re.I)
+    if m:
+        nm = m.group(1)
+        return 'B' if BUDDHA_SUBJ.match(nm) else nm
+    if BUDDHA_SUBJ.match(t):
+        return 'B'
+    if re.match(r"^they\b", t, re.I):
+        return 'listeners'
+    if re.match(r"^(he|she)\b", t, re.I):
+        return '?pron'
+    head = re.split(r" said| replied| answered| asked| approved", t)[0].strip()
+    nm = find_name(head)
+    if nm:
+        return 'B' if BUDDHA_SUBJ.match(nm) else nm
+    return head[:50] or '?'
+
+
+def process_sutta(uid, pli, en, ref):
+    keys = list(pli.keys())
+    for k in en:
+        if k not in pli:
+            keys.append(k)
+    segs = []
+    depth = 0          # ระดับเครื่องหมาย “ ”
+    sq = 0             # ระดับ ‘ ’ (โดยประมาณ)
+    narr = ''          # คำบรรยายสะสมตั้งแต่คำพูดก่อนหน้า
+    cur = None         # ผู้พูดของคำพูดที่เปิดอยู่
+    turns = []         # [(speaker, [seg index])]
+    last_speakers = []
+    bhante_user = {}
+    sutta_actor = None
+    prev_closed = False
+    all_narr = ''
+    just_post = False
+    addressee = None
+    openings = {}
+    last_voc = None
+    prev_quote_narr = ''
+    prev_p, prev_e = '', 'x'
+    prev_part = None
+
+    def next_quote(ki):
+        for kk in keys[ki:ki + 6]:
+            for ch in (en.get(kk) or ''):
+                if ch in '“‘':
+                    return ch
+        return None
+    for k in keys:
+        p = (pli.get(k) or '').strip()
+        e = (en.get(k) or '').strip()
+        seg = {'i': k, 'p': p, 'e': e}
+        rr = ref.get(k, '')
+        if rr:
+            keep = [x for x in rr.split(', ') if x.startswith(('pts', 'sya'))]
+            if keep:
+                seg['r'] = ' '.join(keep)
+        if re.search(r":0\.\d+$", k) or re.search(r"\.0$", k):
+            seg['s'] = 'H'
+            segs.append(seg)
+            continue
+        idx = len(segs)
+        segs.append(seg)
+        part = k.split(':')[0]
+        if prev_part is not None and part != prev_part:
+            # สูตรย่อยใหม่ในไฟล์เดียวกัน (เช่น an1.1-10) → ล้างประวัติผู้พูด (คงสถานะเครื่องหมายคำพูดไว้)
+            narr = ''
+            last_speakers = []
+            just_post = False
+            last_voc = None
+            openings = {}
+            prev_closed = False
+        prev_part = part
+        pali_carry = prev_p if (not prev_e and '“' in prev_p and '”' not in prev_p.split('“')[-1]) else ''
+        _prev_e = prev_e
+        prev_p, prev_e = p, e
+        if depth > 0 and re.match(r"^(When (he|she|they) (had )?said (this|that)|When this was said|That is what the Buddha said|Then in the late afternoon|But this conversation)", e) and '‘' not in e and next_quote(keys.index(k)) == '“' and turns and len(turns[-1][1]) <= 6:
+            # เครื่องหมายปิดคำพูดหายในต้นฉบับอังกฤษ → ถือว่าปิดแล้ว
+            if turns:
+                last_speakers.append(turns[-1][0])
+            depth = 0
+            sq = 0
+        # เดินทีละตัวอักษรเพื่อแยกส่วนบรรยาย/คำพูด
+        spk_here = None
+        nested_here = sq > 0 or depth > 1
+        pos = 0
+        opened_here = False
+        text = e
+        i = 0
+        narr_local = ''
+        closed_at = None
+        while i < len(text):
+            ch = text[i]
+            if ch == '“':
+                if depth == 0:
+                    # เปิดคำพูดใหม่ → หาผู้พูด
+                    cue = subject_of(narr + ' ' + narr_local)
+                    cue0 = cue
+                    explicit = cue is not None and not str(cue).startswith('?')
+                    pl = (pali_carry + ' ' + p).lower()
+                    has_bhante = 'bhante' in p.lower()
+                    has_avuso = 'āvuso' in pl
+                    content = text[i + 1:].lstrip()
+                    others = [x for x in last_speakers if x != 'B' and not x.startswith('?')]
+                    voc_other = bool(re.search(r"(?<!respectable )\bsir\b|Blessed One|Master Gotama|Worthy Gotama|\bGotama\b|Holy One", content[:160]))
+                    if cue == '?they':
+                        cands = [m.group(0) for m in NAME_RE.finditer(narr + ' ' + narr_local) if re.search(r"(mendicants|deities|wanderers|several|monks|nuns|brahmins|they|community)", m.group(0))]
+                        cue = cands[-1][:50] if cands else (others[-1] if others else 'listeners')
+                    if cue == '?pron' and re.search(r"gave (?:this|a|the following) (?:Dhamma )?talk", narr + ' ' + narr_local):
+                        cue = 'B'
+                    if cue == '?pron':
+                        nm = last_subject(narr + ' ' + narr_local) or find_name(narr + ' ' + narr_local, last=True)
+                        cue = nm if nm else (others[-1] if others else (sutta_actor or '?'))
+                    if cue is None:
+                        if (content.startswith('…') or (_prev_e.rstrip().endswith('…') and not narr_local.strip() and last_speakers and last_speakers[-1] == 'B' and '?' not in content and '?' not in _prev_e)) and last_speakers:
+                            cue = last_speakers[-1]
+                        elif just_post and last_speakers:
+                            cue = last_speakers[-1]
+                        elif has_avuso and not re.search(r"\b(wanderers?|brahmins?|ascetics?|deity|deities|godling|spirit|Jain|Māra|king|Sakka|divinity|renunciates?)\b", all_narr + ' ' + narr, re.I):
+                            prev = last_speakers[-1] if last_speakers else None
+                            alt = [x for x in others if norm(x) != norm(prev)] or [x for x in participants_of(all_narr) if norm(x) != norm(prev)]
+                            cue = alt[-1] if alt else (sutta_actor or '?')
+                        elif has_bhante or voc_other:
+                            cue = others[-1] if others else (sutta_actor or 'listeners')
+                        elif not last_speakers:
+                            whole = ' '.join(en.get(kk, '') for kk in keys[:8] if not re.search(r":0\.", kk))
+                            other_host = re.search(r"\b(Venerable [^\s,]+|[A-Z][^\s,]+) was staying", whole) and not re.search(r"the Buddha was staying", whole)
+                            if 'bhikkhave' in p.lower() and 'āvuso' not in p.lower():
+                                cue = 'B'
+                            elif not other_host and 'āvuso' not in p.lower():
+                                cue = 'B'
+                            elif re.search(r"\b(the Buddha|Blessed One)\b", whole) or re.search(r"^At (Sāvatthī|Rājagaha|Vesālī|Kosambī)", (en.get(k) or '') + whole.split('.')[0], re.I) or 'At Sāvatthī' in whole:
+                                cue = 'B'
+                            else:
+                                cue = sutta_actor or '?'
+                        elif last_speakers[-1] != 'B' and not buddha_in(all_narr) and not re.search(r"At (Sāvatthī|Rājagaha|Vesālī|Kosambī)|same as the previous|^\s*…?\s*$", all_narr) and len({norm(x) for x in others + participants_of(all_narr) if x != 'listeners'}) >= 2:
+                            prev = last_speakers[-1]
+                            alt = [x for x in others if norm(x) != norm(prev)] or [x for x in participants_of(all_narr) if norm(x) != norm(prev)]
+                            cue = alt[-1] if alt else (sutta_actor or '?')
+                        elif last_speakers[-1] != 'B':
+                            cue = 'B'
+                        elif re.search(r"went on to say|That is what the Buddha said", prev_quote_narr) and not (narr + narr_local).strip():
+                            cue = 'B'
+                        elif others and not bhante_user.get(others[-1]):
+                            cue = others[-1]
+                        else:
+                            cue = 'B'
+                    if cue == 'B' and not explicit and has_avuso and not re.search(r"\b(brahmins?|deity|deities|godling|spirit|wanderers?|Māra|ascetics?|renunciates?|Jain|king|Sakka|divinity)\b", all_narr + ' ' + narr + narr_local, re.I):
+                        prev = last_speakers[-1] if last_speakers else None
+                        alt = [x for x in others if norm(x) != norm(prev)] or [x for x in participants_of(all_narr) if norm(x) != norm(prev)]
+                        cue = alt[-1] if alt else (sutta_actor or '?')
+                    if cue == 'B' and not explicit and re.search(r"[aā]yy[ae]\b", pl) and last_speakers:
+                        prev = last_speakers[-1]
+                        alt = [x for x in others if norm(x) != norm(prev)] or [x for x in participants_of(all_narr) if norm(x) != norm(prev)]
+                        cue = alt[-1] if alt else cue
+                    if cue == 'B' and (has_bhante or voc_other) and last_speakers:
+                        cue = others[-1] if others else (sutta_actor or 'listeners')
+                    if not explicit and has_bhante and addressee and last_speakers and last_speakers[-1] == 'B':
+                        cue = addressee
+                    buddha_here = bool(re.search(r"\b(Buddha|Blessed One|Teacher|Realized One)\b", all_narr + ' ' + narr_local)) or re.search(r"At Sāvatthī|Near Sāvatthī in Jeta|same as the previous|^\s*…?\s*$", all_narr) is not None or not all_narr.strip() or ('bhikkhave' in p.lower() and 'āvuso' not in p.lower())
+                    if cue == 'B' and not buddha_here and subject_of(narr + ' ' + narr_local) != 'B':
+                        prev = last_speakers[-1] if last_speakers else None
+                        alt = [x for x in others if norm(x) != norm(prev)] or [x for x in participants_of(all_narr) if norm(x) != norm(prev)]
+                        cue = alt[-1] if alt else 'unknown (no Buddha in scene)'
+                    if not explicit:
+                        op = re.sub(r"\W+", ' ', content[:28]).strip().lower()
+                        if len(op) > 14 and op in openings and openings[op] != 'B' and cue != 'B' and cue0 is None and (narr + narr_local).strip():
+                            cue = openings[op]
+                        parts = [x for x in others + participants_of(all_narr) if x != 'B']
+                        if last_voc and cue != 'B' and last_voc[1] != 'B' and norm(cue) != norm(last_voc[0]) and norm(last_voc[1]) != norm(last_voc[0]) and not (narr + narr_local).strip():
+                            # ผู้ตอบคือผู้ที่ถูกเรียกในคำพูดก่อนหน้า
+                            cue = last_voc[0]
+                        tgt = vocative_target(content, parts)
+                        if tgt and cue != 'B' and norm(cue) == norm(tgt):
+                            alt = [x for x in parts if norm(x) != norm(tgt)]
+                            prevs = [x for x in last_speakers if x != 'B' and norm(x) != norm(tgt)]
+                            cue = prevs[-1] if prevs else (alt[-1] if alt else cue)
+                    _parts = [x for x in others + participants_of(all_narr) if x != 'B']
+                    _vt = vocative_target(content, _parts)
+                    last_voc = (_vt, cue) if _vt else None
+                    op = re.sub(r"\W+", ' ', content[:28]).strip().lower()
+                    if len(op) > 14 and op not in openings:
+                        openings[op] = cue
+                    if cue != 'B' and has_bhante:
+                        bhante_user[cue] = True
+                    just_post = False
+                    prev_quote_narr = narr + ' ' + narr_local
+                    if cue == 'B':
+                        addressee = None
+                        for mm in re.finditer(r"\b([A-ZĀĪŪṬḌṄÑḶ][\wāīūṭḍṅñḷṁ’]+),", content[:80]):
+                            w = mm.group(1)
+                            if w not in NOT_NAMES and w not in ('Mendicants', 'Monks', 'Householder', 'Householders', 'Brahmin', 'Brahmins', 'Reverend', 'Sir', 'Sāriputta’s') and not w.endswith('’s'):
+                                addressee = w
+                                break
+                    cur = cue
+                    turns.append([cur, [idx]])
+                    opened_here = True
+                    narr = ''
+                    narr_local = ''
+                else:
+                    nested_here = True
+                depth += 1
+            elif ch == '”':
+                depth = max(0, depth - 1)
+                if depth == 0:
+                    closed_at = i
+                    # ตรวจคำบอกผู้พูดหลังคำพูด
+                    rest = text[i + 1:]
+                    nxt = rest.find('“')
+                    tail = rest if nxt < 0 else rest[:nxt]
+                    pa = post_attrib(tail)
+                    if pa is not None and turns:
+                        if pa == '?pron':
+                            pa = turns[-1][0]
+                        elif pa.startswith('?'):
+                            pa = turns[-1][0]
+                        turns[-1][0] = pa
+                        cur = pa
+                        just_post = True
+                    if turns:
+                        last_speakers.append(turns[-1][0])
+            elif ch == '‘':
+                sq += 1
+                nested_here = True
+                if depth == 0:
+                    narr_local += ch
+            elif ch == '’':
+                nxtc = text[i + 1] if i + 1 < len(text) else ' '
+                if not nxtc.isalpha():
+                    sq = max(0, sq - 1)
+                if depth == 0:
+                    narr_local += ch
+            else:
+                if depth == 0:
+                    narr_local += ch
+            i += 1
+        if depth > 0 and turns and idx not in turns[-1][1]:
+            turns[-1][1].append(idx)
+        if opened_here or (depth > 0) or closed_at is not None:
+            if turns and idx not in turns[-1][1]:
+                turns[-1][1].append(idx)
+            seg['_inq'] = True
+        if depth == 0 and closed_at is None and not opened_here and turns and prev_closed:
+            t0 = narr_local.strip()
+            if re.match(r"^(said|replied|answered|asked|added)\b", t0, re.I):
+                pa = post_attrib(t0)
+                if pa and not pa.startswith('?'):
+                    turns[-1][0] = pa
+                    if last_speakers:
+                        last_speakers[-1] = pa
+                    just_post = True
+                    narr_local = ''
+        prev_closed = (closed_at is not None) or (depth == 0 and just_post and not narr_local.strip())
+        if depth == 0 and closed_at is None and not opened_here and narr_local.strip():
+            # มีคำบรรยายคั่น → คำพูดถัดไปไม่ใช่การพูดต่อของผู้พูดเดิมโดยอัตโนมัติ
+            just_post = False
+        if depth == 0:
+            narr += ' ' + narr_local
+            all_narr += ' ' + narr_local
+            if sutta_actor is None:
+                sutta_actor = find_name(narr_local)
+        if nested_here and (depth > 0 or opened_here or closed_at is not None):
+            seg['q'] = 1
+    # กำหนดผู้พูดตาม turn
+    owner = {}
+    for t_i, (spk, idxs) in enumerate(turns):
+        for ix in idxs:
+            owner[ix] = t_i
+    for ix, seg in enumerate(segs):
+        if seg.get('s') == 'H':
+            continue
+        if ix in owner:
+            spk = turns[owner[ix]][0]
+            seg['s'] = spk
+        else:
+            seg['s'] = 'N'
+        seg.pop('_inq', None)
+    # ท่อนที่ไม่มีคำแปลอังกฤษ (เช่น คาถาที่ผู้แปลละไว้) แต่คำพูดในบาลียังไม่ปิด → ผู้พูดเดียวกับผู้เปิดคำพูดบาลี
+    pdepth = 0
+    open_spk = None
+    ppart = None
+    e_closed = False
+    for seg in segs:
+        part = seg['i'].split(':')[0]
+        if part != ppart:
+            pdepth, open_spk, ppart = 0, None, part
+        if seg.get('s') == 'H':
+            continue
+        if pdepth > 0 and not seg['e'] and seg.get('s') == 'N' and open_spk and not re.match(r"^\(?[A-ZĀĪŪa-zāīūṁṅñṭḍḷ]+ṁ\.?\)?$", seg['p'].strip()) and not re.search(r"(vaggo|uddānaṁ|niṭṭhitaṁ|samattaṁ)", seg['p']):
+            seg['s'] = open_spk
+        closed_here = False
+        for ch in seg['p']:
+            if ch == '“':
+                if pdepth == 0:
+                    # คำพูดใหม่ที่เปิดหลังคำพูดก่อนปิดในท่อนเดียวกัน → ไม่รู้ผู้พูด ไม่เติม
+                    open_spk = None if closed_here else (seg.get('s') if seg.get('s') not in ('N', None) else None)
+                pdepth += 1
+            elif ch == '”':
+                pdepth = max(0, pdepth - 1)
+                if pdepth == 0:
+                    closed_here = True
+        if 'pe…' in seg['p'] or '…pe' in seg['p']:
+            # ไปยาลในบาลีทำให้ไม่รู้ว่าคำพูดปิดที่ไหน → หยุดเติม
+            pdepth, open_spk = 0, None
+    # ตรวจย้อน: ช่วงพระดำรัสสั้น ๆ ที่บาลีมีคำเรียกซึ่งพระพุทธเจ้าไม่ใช้ (bhante, bho gotama, bho <ชื่อ>, ayye)
+    # นอกคำพูดซ้อน → ไม่ใช่พระพุทธเจ้า (ลดระดับเมื่อไม่แน่ใจ)
+    NOTB = re.compile(r"\bbhante\b|\bbho gotam|\bbhavaṁ gotam|\bbhoto gotam|\bayye\b|\bbho [a-zāīūṭḍṇñṅḷṁ]{4,}\b|\bsamaṇo gotamo\b|\bsamaṇassa gotamassa\b")
+    runs = []
+    for ix, seg in enumerate(segs):
+        if seg.get('s') != 'B':
+            continue
+        newq = seg['e'].lstrip().startswith('“')
+        if runs and runs[-1][-1] == ix - 1 and not newq:
+            runs[-1].append(ix)
+        else:
+            runs.append([ix])
+    for run in runs:
+        if len(run) > 6:
+            continue
+        hit = None
+        hit_ix = None
+        def clip(pp):
+            if '“' in pp:
+                pp = pp[pp.index('“'):]
+            if '”' in pp:
+                pp = pp[:pp.index('”')]
+            if '’' in pp and ('‘' not in pp or pp.index('’') < pp.index('‘')):
+                pp = pp[pp.index('’') + 1:]
+            return re.sub(r"‘[^’]*’?", '', pp)
+        if any('bhikkhave' in clip(segs[ix]['p'].lower()) for ix in run):
+            continue
+        for ix in run:
+            if segs[ix].get('q'):
+                continue
+            m = NOTB.search(clip(segs[ix]['p'].lower()))
+            if m:
+                hit, hit_ix = m.group(0), ix
+                break
+        if not hit:
+            continue
+        if not segs[hit_ix]['e'] and len(run) > 1:
+            # ท่อนที่ไม่มีคำแปลอังกฤษ = คำตอบของอีกฝ่ายที่หลุดเข้ามาในช่วงพระดำรัส → แก้เฉพาะท่อนนั้น
+            run = [hit_ix]
+        # ผู้พูดแทน: ผู้พูดอื่นล่าสุดก่อนหน้าที่ไม่ใช่ผู้ถูกเรียก
+        called = hit.split()[-1] if hit.startswith('bho ') and 'gotam' not in hit else ''
+        prevs = [segs[j]['s'] for j in range(run[0] - 1, -1, -1) if segs[j].get('s') not in ('B', 'N', 'H', None)]
+        cand = next((x for x in prevs if not (called and fold_ascii(called)[:5] in fold_ascii(x))), None)
+        for ix in run:
+            segs[ix]['s'] = cand or 'unknown (not the Buddha)'
+            segs[ix]['l'] = ''
+    # ระบุสัญญาณการรับรอง → 'B?'
+    def mark_prev_other(before_turn):
+        j = before_turn - 1
+        hit = False
+        while j >= 0 and turns[j][0] != 'B':
+            for ix in turns[j][1]:
+                segs[ix]['l'] = 'B?'
+            hit = True
+            j -= 1
+        return hit
+    for t_i, (spk, idxs) in enumerate(turns):
+        if spk == 'B':
+            first = segs[idxs[0]]
+            if re.match(r"^“?\s*good, good", first['e'], re.I) or re.match(r"^sādhu sādhu", first['p'], re.I):
+                mark_prev_other(t_i)
+    for ix, seg in enumerate(segs):
+        if 'samanuñño satthā' in seg['p'] or 'Teacher concurred' in seg['e'] or re.search(r"evamevaṁ byākareyyaṁ|evamevaṁ byākareyya\b", seg['p']):
+            t_before = [t for t, (s, idxs) in enumerate(turns) if idxs and idxs[-1] < ix]
+            if t_before:
+                mark_prev_other(t_before[-1] + 1)
+    for seg in segs:
+        if seg.get('s') == 'B':
+            seg['l'] = 'A'
+        elif 'l' not in seg:
+            seg['l'] = ''
+    return segs
+
+
+def main():
+    bd, nik, out = sys.argv[1:4]
+    os.makedirs(out, exist_ok=True)
+    rootdir = os.path.join(bd, 'root/pli/ms/sutta', nik)
+    files = sorted(glob.glob(rootdir + '/**/*.json', recursive=True), key=natkey)
+    index = []
+    groups = {}
+    for f in files:
+        uid = os.path.basename(f).split('_')[0]
+        rel = os.path.relpath(f, rootdir)
+        enf = os.path.join(bd, 'translation/en/sujato/sutta', nik, os.path.dirname(rel), uid + '_translation-en-sujato.json')
+        rf = os.path.join(bd, 'reference/pli/ms/sutta', nik, os.path.dirname(rel), uid + '_reference.json')
+        pli = json.load(open(f))
+        en = json.load(open(enf)) if os.path.exists(enf) else {}
+        ref = json.load(open(rf)) if os.path.exists(rf) else {}
+        segs = process_sutta(uid, pli, en, ref)
+        title_p = (pli.get(uid + ':0.3') or pli.get(uid + ':0.2') or '').strip()
+        title_e = (en.get(uid + ':0.3') or en.get(uid + ':0.2') or '').strip()
+        n = len([s for s in segs if s['s'] != 'H'])
+        nb = len([s for s in segs if s['s'] == 'B'])
+        others = sorted({s['s'] for s in segs if s['s'] not in ('B', 'N', 'H')})
+        nbq = len([s for s in segs if s['l'] == 'B?'])
+        grp = os.path.dirname(rel).split('/')[0] or uid
+        sya = next((s['r'] for s in segs if 'r' in s and 'sya' in s['r']), '')
+        index.append({'id': uid, 'g': grp, 'tp': title_p, 'te': title_e, 'n': n, 'b': nb, 'bq': nbq, 'o': others[:6], 'r': sya})
+        groups.setdefault(grp, []).append({'id': uid, 'segs': segs})
+    for g, sut in groups.items():
+        with open(os.path.join(out, f'{nik}-{g}.json'), 'w') as fh:
+            json.dump(sut, fh, ensure_ascii=False, separators=(',', ':'))
+    with open(os.path.join(out, f'{nik}-index.json'), 'w') as fh:
+        json.dump(index, fh, ensure_ascii=False, separators=(',', ':'))
+    print(len(index), 'suttas;', len(groups), 'groups')
+
+
+if __name__ == '__main__':
+    main()

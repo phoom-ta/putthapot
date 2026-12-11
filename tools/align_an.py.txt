@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""จับคู่ฉบับหลวงอังคุตตรนิกายกับรหัส SuttaCentral
+ฉบับหลวง AN มีทั้งช่วงที่มีชื่อสูตร และช่วงที่ไม่มีชื่อ (ข้อเดียว = สูตรเดียว)
+ขั้นตอน: (1) แตกหน่วยไทยที่ไม่มีชื่อออกเป็นรายข้อ [n]  (2) จับคู่ตามลำดับด้วย DP
+  คะแนน = ความยาวที่สอดคล้อง (ไทย ≈ r × บาลี) + ความคล้ายชื่อสูตร (ถ้ามีชื่อ)
+  อนุญาต ไทย 1 : บาลี หลายสูตร และ ไทย หลายข้อ : บาลี 1 (เช่น ช่วงไปยาล an4.304-783)
+ใช้: python3 -I align_an.py parsed_an.json out_an/ els_out.json map_out.json
+"""
+import json, re, sys, os, glob
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from align import skel_thai, skel_pali, sim  # noqa
+
+KHO = re.compile(r"\[([๐-๙]+)\]")
+TD = '๐๑๒๓๔๕๖๗๘๙'
+VOLNIK = {20: ['an1', 'an2', 'an3'], 21: ['an4'], 22: ['an5', 'an6'], 23: ['an7', 'an8', 'an9'], 24: ['an10', 'an11']}
+
+
+def tnum(s):
+    return int(''.join(str(TD.index(c)) for c in s))
+
+
+def split_units(units):
+    els = []
+    for ui, u in enumerate(units):
+        txt = u.get('text', '')
+        if u['title'] or len(u['kho']) <= 1:
+            if not txt.strip():
+                continue
+            els.append({'title': u['title'], 'title2': u.get('title2'), 'num': u.get('num', ''), 'page': u['page'], 'pages': u['pages'],
+                        'kho': u['kho'], 'text': txt, 'src': ui})
+            continue
+        ms = list(KHO.finditer(txt))
+        kp = u.get('khopg', [])
+        starts = [0] + [m.start() for m in ms]
+        # ข้อแรกอาจมีข้อความนำ (หัวเรื่อง) ก่อนเลขข้อ → รวมกับข้อแรก
+        cuts = [m.start() for m in ms]
+        if cuts and txt[:cuts[0]].strip() and len(txt[:cuts[0]]) < 200:
+            cuts[0] = 0
+        elif cuts and txt[:cuts[0]].strip():
+            cuts = [0] + cuts
+        for n, c in enumerate(cuts):
+            e = cuts[n + 1] if n + 1 < len(cuts) else len(txt)
+            seg = txt[c:e].strip()
+            if not seg:
+                continue
+            ks = [tnum(x) for x in KHO.findall(seg)]
+            # หน้าของข้อนี้
+            pg = u['page']
+            if ks:
+                try:
+                    pg = kp[u['kho'].index(ks[0])]
+                except (ValueError, IndexError):
+                    pass
+            els.append({'title': '', 'title2': None, 'num': '', 'page': pg, 'pages': [pg], 'kho': ks, 'text': seg, 'src': ui})
+    # หน้าสุดท้ายของแต่ละหน่วย = หน้าแรกของหน่วยถัดไป (โดยประมาณ)
+    for n, e in enumerate(els):
+        if len(e['pages']) == 1 and n + 1 < len(els):
+            nxt = els[n + 1]['page']
+            if nxt and e['page'] and nxt > e['page']:
+                e['pages'] = list(range(e['page'], nxt + 1)) if nxt - e['page'] < 6 else [e['page'], nxt]
+    return els
+
+
+def tlen(t):
+    return len(re.sub(r"\s", '', t))
+
+
+def align_vol(els, pal, plen):
+    n, m = len(els), len(pal)
+    TL = [tlen(e['text']) for e in els]
+    PL = [max(1, plen[p['id']]) for p in pal]
+    r = sum(TL) / sum(PL)
+    cT = [0]
+    for x in TL:
+        cT.append(cT[-1] + x)
+    cP = [0]
+    for x in PL:
+        cP.append(cP[-1] + x)
+    fT = [c / cT[-1] for c in cT]
+    fP = [c / cP[-1] for c in cP]
+    ts = [skel_thai(e['title']) if e['title'] else '' for e in els]
+    ps = [skel_pali(p.get('tp', '')) for p in pal]
+    A, B = 90, 8
+    BAND = 0.06
+    NEG = -1e18
+    dp = {}
+    bk = {}
+    dp[(0, 0)] = 0.0
+    # เรียงตาม i แล้ว j
+    order = []
+    for i in range(n + 1):
+        for j in range(m + 1):
+            if abs(fT[i] - fP[j]) <= BAND or (i == 0 and j == 0) or (i == n and j == m):
+                order.append((i, j))
+    okset = set(order)
+
+    def lens(t, p):
+        p = p * r
+        return min(t, p) / max(t, p)
+    for (i, j) in order:
+        if (i, j) == (0, 0):
+            continue
+        best, arg = NEG, None
+        # ข้ามไทย / ข้ามบาลี
+        if (i - 1, j) in dp and dp[(i - 1, j)] - 0.6 > best:
+            best, arg = dp[(i - 1, j)] - 0.6, (i - 1, j, 'skipT')
+        if (i, j - 1) in dp and dp[(i, j - 1)] - 0.6 > best:
+            best, arg = dp[(i, j - 1)] - 0.6, (i, j - 1, 'skipP')
+        # ไทย 1 : บาลี b
+        if i >= 1:
+            for b in range(1, min(B, j) + 1):
+                if (i - 1, j - b) not in dp:
+                    continue
+                t = TL[i - 1]
+                p = cP[j] - cP[j - b]
+                s = lens(t, p)
+                if ts[i - 1]:
+                    tsim = max(sim(ts[i - 1], ps[k]) for k in range(j - b, j))
+                    s += 1.6 * tsim - 0.5
+                s -= 0.12 * (b - 1)
+                v = dp[(i - 1, j - b)] + s
+                if v > best:
+                    best, arg = v, (i - 1, j - b, 'm')
+        # ไทย a : บาลี 1  (a ≥ 2)
+        if j >= 1:
+            for a in range(2, min(A, i) + 1):
+                if (i - a, j - 1) not in dp:
+                    continue
+                if any(ts[k] for k in range(i - a + 1, i)):
+                    break  # ไม่รวมหน่วยไทยที่มีชื่อของตัวเองเข้าไปในสูตรบาลีเดียว
+                t = cT[i] - cT[i - a]
+                s = lens(t, PL[j - 1])
+                if ts[i - a]:
+                    s += 1.6 * sim(ts[i - a], ps[j - 1]) - 0.5
+                s -= 0.04 * (a - 1)
+                v = dp[(i - a, j - 1)] + s
+                if v > best:
+                    best, arg = v, (i - a, j - 1, 'm')
+        if arg is not None:
+            dp[(i, j)] = best
+            bk[(i, j)] = arg
+    if (n, m) not in dp:
+        raise SystemExit('alignment failed (band too narrow)')
+    pairs = []
+    cur = (n, m)
+    while cur != (0, 0):
+        pi, pj, kind = bk[cur]
+        if kind == 'm':
+            pairs.append((list(range(pi, cur[0])), list(range(pj, cur[1]))))
+        cur = (pi, pj)
+    pairs.reverse()
+    return pairs, r, ts, ps
+
+
+def main():
+    parsed = json.load(open(sys.argv[1]))
+    outdir = sys.argv[2]
+    index = json.load(open(os.path.join(outdir, 'an-index.json')))
+    plen = {}
+    for f in glob.glob(os.path.join(outdir, 'an-an*.json')):
+        for su in json.load(open(f)):
+            plen[su['id']] = sum(len(x['p']) for x in su['segs'] if x['s'] != 'H' and not x['i'].split(':')[1].startswith('0.'))
+    all_els = []
+    result = {}
+    from collections import Counter
+    for vi, v in enumerate(sorted(VOLNIK)):
+        els = split_units(parsed[vi])
+        pal = [s for s in index if s['g'] in VOLNIK[v]]
+        pairs, r, ts, ps = align_vol(els, pal, plen)
+        nt = sum(1 for e in els if e['title'])
+        tm = 0
+        for ti, pj in pairs:
+            if len(ti) == 1 and ts[ti[0]]:
+                best = max(sim(ts[ti[0]], ps[k]) for k in pj)
+                how = 'title' if best >= 0.6 else 'order'
+                if how == 'title':
+                    tm += 1
+            else:
+                how = 'order' if len(ti) == 1 and len(pj) == 1 else 'range'
+            for k in pj:
+                result[pal[k]['id']] = {'v': v, 'u': ti, 'how': how}
+        for s in pal:
+            result.setdefault(s['id'], {'v': v, 'u': [], 'how': 'none'})
+        all_els.append(els)
+        print(f'vol {v}: Thai els {len(els)} (titled {nt}), Pali {len(pal)}, ratio {r:.2f}, pairs {len(pairs)}, title-matched {tm}')
+    json.dump(all_els, open(sys.argv[3], 'w'), ensure_ascii=False)
+    json.dump(result, open(sys.argv[4], 'w'), ensure_ascii=False)
+    print(Counter(x['how'] for x in result.values()))
+
+
+if __name__ == '__main__':
+    main()

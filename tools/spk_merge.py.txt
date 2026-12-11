@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""ป้ายผู้พูดไทยแบบรวม: ใช้แผนที่ระดับท่อน (segmap) เป็นหลัก รวมกับป้ายเดิม (spk) และตัวบอกในข้อความไทย
+ช่วงที่สองระบบขัดกัน: ตัวย่อผู้พูด (พ./ภ. = พระผู้มีพระภาค, อื่น ๆ = ผู้อื่น) หรือคำเรียก/คำกราบทูล ตัดสินก่อน ถ้าไม่มี ใช้ segmap
+ใช้: spk_merge.py segmap.json <data dir> [--write]"""
+import json, sys, re, collections
+S = json.load(open(sys.argv[1])); D = sys.argv[2]; WRITE = '--write' in sys.argv
+import os
+PRE = os.environ.get('SM_PRE') or re.match(r'[a-z]+', next(iter(S))).group(0)  # รหัสนิกายจากคีย์แรก (ขุททก: SM_PRE=kn)
+I = {m['id']: m for m in json.load(open(f'{D}/{PRE}-index.json'))}
+ABBR = re.compile(r"^\s*(?:\[[๐-๙]+\]\s*)?([ก-ฮ][ก-ฮะาิีึืุูั]{0,2})\.\s")
+ABBR_ANY = re.compile(r"(?:(?<=^)|(?<=\n)|(?<=\])|(?<=\]\s)|(?<=ฯ)|(?<=ฯ\s)|(?<=\.\s))([ก-ฮ][ก-ฮะาิีึืุูั]{0,2})\.\s")
+ABBR_OK = set("พ น ธ อ ป ภิ ร ก ส อา สา ม นิ ปุ ว สุ วิ อุ ฉ ค จ ช ฆ ชา กา สี ติ ภัท ท เท ย มา".split())
+def abbr_lab(a, after):
+    """พ. = พระผู้มีพระภาค ยกเว้นเมื่อคำที่ตามมาเป็นคำของผู้ทูล (ข้าแต่… พระโคดม… พระเจ้าข้า) — ในอังคุตตร พ. ใช้ย่อ "พราหมณ์" ด้วย"""
+    if a != 'พ': return 'O'
+    after = re.split(r"ฯ|\n", after, maxsplit=1)[0]
+    return 'O' if re.match(r"\s*(?:ข้าแต่พระ|ท่านพระโคดม|พระโคดม|ข้าพระองค์|ข้าพระพุทธเจ้า)", after) or re.search(r"พระเจ้าข้า|พระโคดมผู้เจริญ", after[:120]) else 'B'
+NARR_PH = re.compile(r"(?:ลำดับนั้น|ครั้งนั้น|ครั้นแล้ว)?\s*(?:พระผู้มีพระภาค(?:เจ้า)?|ภิกษุ(?:ทั้งหลาย)?เหล่านั้น|ท่านพระ[ก-๛]{2,20})(?:ได้|จึง|ก็)?(?:ตรัส|ทูล|กราบทูล|ทูลรับ|ทูลถาม|ทรงพยากรณ์|ทรงตอบ|ทรงรับ)[ก-๛]{0,40}?ว่า")
+VERSE_PH = re.compile(r"(?:(?<=[\sฯ\].])|^)(?:ลำดับนั้น|ครั้งนั้น(?:แล)?|ครั้นแล้ว)?\s*(?:(?!ว่า|ข้าพ|ฉัน|เรา)[^\sฯ\]\[?]){2,40}(?:\s(?:(?!ว่า|ข้าพ|ฉัน|เรา)[^\sฯ\]\[?]){1,30}){0,2}?\s?(?:ได้|จึง|ก็)?(?:กล่าว|ภาษิต|ตรัส|ทูล|ทูลถาม|กราบทูล|วิสัชนา|ย้อนกล่าว)[^\sฯ]{0,24}\s?(?:ด้วย)?(?:พระ)?คาถา(?:(?!ว่า|ข้าพ|ฉัน|เรา)[^ฯ\n\[?]){0,60}(?:ว่า(?![งย])|ดังนี้)")  # วลีนำคาถา
+TRAT_B = re.compile(r"(?:(?<=[\sฯ.\]])|^)(?:ลำดับนั้น(?:แล)?|ครั้งนั้น(?:แล)?|ครั้นแล้ว)?\s*พระผู้มีพระภาค(?:เจ้า)?(?:จึง|ได้|ก็)*(?:ตรัส|ทรงวิสัชนา|ทรงพยากรณ์|ทรงตอบ)[ก-๛]{0,30}?ว่า(?![งย])")
+NOTB = re.compile(r"ข้าแต่|ข้าพระองค์|ข้าพระพุทธเจ้า|พระเจ้าข้า|เจ้าข้า|ถวายพระพร|กราบทูล|ทูลถาม|ข้าพเจ้าทูล")
+NARR = re.compile(r"ตอบว่า\s*$|ทูลรับ|กราบทูลว่า\s*$|ทูลว่า\s*$|ตรัสว่า\s*$|ตรัสถามว่า\s*$|ถวายพระพรว่า\s*$|กล่าวว่า\s*$")
+def code(s): return 'B' if s == 'B' else ('N' if s in ('N', 'H') else ('?' if s == '?' else 'O'))
+VOLS = sorted({o['v'] for o in S.values()})
+SPK = {v: json.load(open(f'{D}/spk-v{v:02d}.json')) for v in VOLS}
+G, TH = {}, {}
+stat = collections.Counter(); out = {v: {} for v in VOLS}; changed = []
+for sid, o in S.items():
+    segs = []
+    for i_ in o.get('ids', [o.get('sid', sid)]):
+        g = I[i_]['g']; G.setdefault(g, {x['id']: x['segs'] for x in json.load(open(f'{D}/{PRE}-{g}.json'))}); segs += G[g][i_]
+    v, u = o['v'], o['u']; sp = SPK[v].get(str(u))
+    TH.setdefault(v, json.load(open(f'{D}/th-v{v:02d}.json'))); X = TH[v][u]['x']; n = len(X)
+    if not sp: sp = [[0, n, '?']]  # ไม่มีป้ายเดิม (เช่น สูตรที่ไทยแยกหลายหน่วย): ใช้ segmap เติมทั้งหมด
+    new = [None] * n; old = [None] * n
+    for k, a, b in o['m']:
+        c = code(segs[k]['s'])
+        for i in range(a, min(b, n)): new[i] = c
+    for a, b in o.get('h', []):
+        for i in range(a, min(b, n)): new[i] = 'H'
+    for a, b, l in sp:
+        for i in range(a, min(b, n)): old[i] = l
+    fin = list(old)
+    i = 0
+    while i < n:
+        ol, nl = old[i], new[i]
+        if nl == 'H':
+            fin[i] = 'H'; i += 1; continue
+        if ol == nl or nl is None:
+            i += 1; continue
+        j = i
+        while j < n and old[j] == ol and new[j] == nl: j += 1
+        mcut = re.search(r"(?<=[\sฯ.])(?=ครั้งนั้น|ลำดับนั้น|ครั้นแล้ว|ก็สมัยนั้น|พระผู้มีพระภาค(?:ผู้สุคต)?\s*ครั้นตรัส)", X[i + 1:j])
+        if mcut: j = i + 1 + mcut.start()  # ตัดช่วงที่ต้นคำบรรยาย ให้แต่ละส่วนตัดสินเอง
+        t = X[i:j]
+        if (ol in ('B', 'O') and nl in ('B', 'O')) or (ol == '?' and nl in ('B', 'O', 'N')):
+            m = ABBR.match(t)
+            # ตัวย่อ: พ. = พระผู้มีพระภาค · ภ. กำกวม (ภิกษุ/ภควา) ไม่ใช้ตัดสิน · อื่น ๆ = ผู้อื่น
+            if m and m.group(1) != 'ภ': lab = abbr_lab(m.group(1), t[m.end():]); why = 'abbr'
+            elif NARR.search(t.strip()) and len(t.strip()) < 80: lab = 'N'; why = 'narr'
+            elif NOTB.search(t) and nl != 'N': lab = 'O'; why = 'notB'
+            else: lab = nl; why = 'segmap' if ol != '?' else 'fill?'
+        elif ol in ('B', 'O') and nl == 'N' and len(t.strip()) >= 20 and not re.match(r"\s*(?:หรือ|และ|สมควร|แต่|ก็|จึง|ซึ่ง|ที่)", t) and not re.search(r"ดูกร|ข้าแต่|พระเจ้าข้า|เจ้าข้า|ขอรับ|ท่านผู้มีอายุ|ท่านผู้เจริญ|เถิด|\?|ข้าพเจ้า|ข้าพระองค์|ข้าพระพุทธเจ้า|หม่อมฉัน|อาตมภาพ|เรา|ท่าน(?!พระ|อนาถ)|เธอ|ฉัน|เจ้า(?!ลิจฉวี|ศากยะ|มัลละ)|\(|ดังนี้|ฯลฯ|\.\.\.", t) and re.search(r"ครั้งนั้น|ครั้นแล้ว|ลำดับนั้น|สมัยนั้น|เข้าไป|ได้เห็น|ได้ยิน|เสด็จ|ประทับ|ถวาย|ทูล|กล่าว|นั่ง|ยืน|หลีกไป|ทรงรับ|ดุษณีภาพ|ทรงชี้แจง|ประทักษิณ|ทรงทราบ|ลุกจากอาสนะ", t):
+            lab = 'N'; why = 'narr-seg'  # ท่อนบาลีเป็นคำบรรยาย และไทยมีลักษณะคำบรรยาย ไม่มีคำเรียก/คำถาม
+        elif ol == 'N' and nl in ('B', 'O') and len(t.strip()) >= 15 and re.search(r"ดูกร|ข้าแต่|อย่าเลย|เรา(?:จัก|จะ|ย่อม|กล่าว|ไม่)|เธอ|ข้าพเจ้า|ข้าพระองค์|หม่อมฉัน|ท่านทั้งหลาย|พระเจ้าข้า|\?", t) \
+                and not re.search(r"ครั้งนั้น|ลำดับนั้น|ครั้นแล้ว|สมัยหนึ่ง|ข้าพเจ้าได้สดับ|ตรัส[ก-๛ ]{0,30}ว่า\s*$|ทูล[ก-๛ ]{0,30}ว่า\s*$|กล่าว[ก-๛ ]{0,30}ว่า\s*$", t):
+            lab = nl; why = 'speech-seg'  # ป้ายเดิมเป็นคำบรรยาย แต่ท่อนบาลีเป็นคำพูด และไทยมีลักษณะคำพูด
+        else:
+            lab = ol; why = 'keep'
+        stat[(ol, nl, why, lab)] += j - i
+        if lab != ol and t.strip(): changed.append((sid, i, j, ol, lab, why))
+        for q in range(i, j): fin[q] = lab
+        i = j
+    # รอบทั่วไป ๑: ตัวย่อผู้พูดที่ต้นวาระ (เช่น "ชา." "ร." "พ.") กำหนดผู้พูดถึงตัวย่อถัดไป/ข้อถัดไป
+    ms = [m for m in ABBR_ANY.finditer(X) if m.group(1) in ABBR_OK]
+    def vok(m):
+        # วลีนำคาถาที่อยู่ในพระดำรัส (พระองค์ทรงเล่า "…ท้าวสหัมบดีพรหมได้กล่าวคาถานี้ว่า" / "เราได้กล่าวคาถานี้ว่า") ไม่ใช่จุดเปลี่ยนผู้พูด
+        if re.search(r"พระผู้มีพระภาค|พระสุคต|พระศาสดา", X[max(0, m.start() - 80):m.end()]) and not re.search(r"ดูกร", X[max(0, m.start() - 80):m.start()]): return True  # ประธานเป็นพระองค์ในบุรุษที่ ๓ = คำบรรยายของผู้รวบรวม
+        if re.search(r"เรา|ข้าพ|อาตมา", X[max(0, m.start() - 25):m.start() + 12]): return False
+        lab = [new[q] for q in range(m.start(), m.end()) if X[q].strip() and new[q]]
+        return not lab or lab.count('B') / len(lab) < 0.6
+    bounds = sorted([m.start() for m in ms] + [m.start() for m in re.finditer(r"\[[๐-๙]+\]", X)] + [m.start() for m in VERSE_PH.finditer(X) if m.end() - m.start() <= 130 and vok(m)])  # วลีนำคาถาเปลี่ยนผู้พูด
+    import bisect
+    for m in ms:
+        a = m.start(); k = bisect.bisect_right(bounds, a); e = min(bounds[k] if k < len(bounds) else n, a + 1500)
+        lab = abbr_lab(m.group(1), X[m.end():m.end() + 200])
+        for q in range(a, e):
+            if fin[q] in ('B', 'O', '?', None) and new[q] != 'H':
+                fin[q] = lab
+        stat[('*', '*', 'abbrturn', lab)] += e - a
+    # รอบทั่วไป ๒: วลีบรรยายนำ ("พระผู้มีพระภาคได้ตรัส…ว่า" "ภิกษุเหล่านั้นทูลรับ…ว่า") = ผู้บรรยาย
+    for m in NARR_PH.finditer(X):
+        if m.end() - m.start() > 90: continue
+        for q in range(m.start(), m.end()):
+            if fin[q] != 'H': fin[q] = 'N'
+        stat[('*', '*', 'narrph', 'N')] += m.end() - m.start()
+    # วลีนำคาถา ("ท้าวสหัมบดีพรหมได้กล่าวคาถานี้…ว่า" "ได้ภาษิตคาถานี้ในสำนักพระผู้มีพระภาคว่า") = ผู้บรรยาย — พบมากในสังยุตต สคาถวรรค
+    for m in VERSE_PH.finditer(X):
+        if m.end() - m.start() > 130 or not vok(m): continue
+        for q in range(m.start(), m.end()):
+            if fin[q] != 'H': fin[q] = 'N'
+        stat[('*', '*', 'verseph', 'N')] += m.end() - m.start()
+    # วลีปิดสูตร ("พระผู้มีพระภาคได้ตรัสพระพุทธพจน์นี้แล้ว … ดังนี้แล.") = ผู้บรรยาย
+    for m in re.finditer(r"(?:พระผู้มีพระภาค(?:ผู้สุคต)?|พระสุคต)\s*ครั้นตรัส[ก-๛]{0,24}นี้(?:แล้ว|จบลง)[^ฯ\[]{0,120}ฯ?|(?:ครั้น)?พระผู้มีพระภาค(?:ได้)?ตรัส(?:พระพุทธพจน์|ภาษิต|ไวยากรณภาษิต|คาถา)?(?:นี้|ดังนี้)(?:แล้ว|จบลง)[^\[]{0,200}?(?:ดังนี้แล|ฉะนี้แล)\.?", X):
+        for q in range(m.start(), m.end()):
+            if fin[q] != 'H': fin[q] = 'N'
+        stat[('*', '*', 'closing', 'N')] += m.end() - m.start()
+    closing = [(m.start(), m.end()) for m in re.finditer(r"(?:พระผู้มีพระภาค(?:ผู้สุคต)?|พระสุคต)\s*ครั้นตรัส[ก-๛]{0,24}นี้(?:แล้ว|จบลง)[^ฯ\[]{0,120}ฯ?|(?:ครั้น)?พระผู้มีพระภาค(?:ได้)?ตรัส(?:พระพุทธพจน์|ภาษิต|ไวยากรณภาษิต|คาถา)?(?:นี้|ดังนี้)(?:แล้ว|จบลง)[^\[]{0,200}?(?:ดังนี้แล|ฉะนี้แล)\.?", X)]
+    # รอบทั่วไป ๓: ลงคะแนนรายวาระ — ตัดไทยเป็นวาระที่จุดเปลี่ยนผู้พูด (ข้อใหม่ ตัวย่อ ท้ายวลีบรรยายนำ ต้นคำเรียก "ดูกร…"/"ข้าแต่…" และก่อน "แม้ฉันใด")
+    # แล้วให้ทั้งวาระเป็นผู้พูดเดียว: ตัวบอกในไทยก่อน ไม่มีตัวบอกใช้เสียงข้างมากของป้ายรายท่อน (≥ ๖๐%) แก้รอยต่อที่เลื่อน
+    bh = [x for x in segs if re.search(r'\bbhikkhave\b', x['p'])]
+    buddha_bh = bh and sum(1 for x in bh if x['s'] == 'B') / len(bh) >= 0.8
+    _sp = [x for x in segs if x['s'] not in ('N', 'H')]
+    bshare = sum(1 for x in _sp if x['s'] == 'B') / max(1, len(_sp))
+    cuts = {0, n}
+    RETELL = re.compile(r"(?:กล่าว|พูด|บอก|ถาม)(?:กะ|แก่|กับ)?ข้าพระ(?:องค์|พุทธเจ้า)[ก-๛ ]{0,20}ว่า")
+    for m in re.finditer(r"\[[๐-๙]+\]", X): cuts.add(m.start())
+    for m in ms: cuts.add(m.start())
+    for m in NARR_PH.finditer(X): cuts.add(m.start()); cuts.add(m.end())
+    for m in VERSE_PH.finditer(X):
+        if m.end() - m.start() <= 130 and vok(m): cuts.add(m.start()); cuts.add(m.end())  # วลีนำคาถา: คาถาที่ตามมาเป็นวาระของผู้กล่าวคาถา
+    for m in re.finditer(r"(?<=[\sฯ.])(?:ลำดับนั้น|ครั้งนั้น)?[^\sฯ.]{0,40}?ตรัส(?:กะ|แก่)?ท่านพระ[ก-๛]{2,16}ว่า(?=\s)", X): cuts.add(m.end())  # ท้ายวลี "…จึงตรัสกะท่านพระ…ว่า"
+    abbr_end = {m.end() for m in ms}
+    for m in re.finditer(r"(?<=[\s\]ฯ.?])(?=ดูกร|ข้าแต่)|(?<=[\s.])(?=แม้ฉันใด)|(?<=ดังนี้)(?=แม้ฉันใด)|(?<=\?)(?=\s)|(?<=พระเจ้าข้า\.)|(?<=เจ้าข้า\.)", X):
+        if m.start() not in abbr_end: cuts.add(m.start())
+    cuts = sorted(cuts)
+    pend = []; last_lab = None; last_t = ''; last_a = 0
+    for a0, b0 in zip(cuts, cuts[1:]):
+        t = X[a0:b0]; ts = t.lstrip()
+        if not ts.strip(): continue
+        labs = [fin[q] for q in range(a0, b0)]
+        if any(ca <= a0 + len(t) - len(ts) < cb for ca, cb in closing): continue
+        if any(l == 'H' for l in labs) and all(l in ('H', None) or not X[q].strip() for q, l in zip(range(a0, b0), labs)): continue
+        lab = None; why = ''
+        mm = ABBR.match(t)
+        if mm and mm.group(1) in ABBR_OK: lab = abbr_lab(mm.group(1), t[mm.end():]); why = 'turn-abbr'
+        elif NARR_PH.fullmatch(t.strip()) or VERSE_PH.fullmatch(t.strip()): lab = 'N'; why = 'turn-narr'
+        elif buddha_bh and re.match(r"\s*(?:แม้ฉันใด\s*)?ดูกรภิกษุทั้งหลาย", t): lab = 'B'; why = 'turn-voc'
+        elif re.match(r"\s*(?:\[[๐-๙]+\]\s*)?(?:แม้ฉันใด\s*)?ดูกร", t):
+            prev = X[max(0, a0 - 70):a0]
+            if 'พระผู้มีพระภาค' in prev and re.search(r"ว่า\s*$", prev): lab = 'B'; why = 'turn-voc-bhagava'
+            elif re.search(r"(?:ตรัส[ก-๛]{0,12}|ตรัส(?:ถาม|เรียก|เตือน|สั่ง)?(?:กะ|แก่)?ท่านพระ[ก-๛]{2,16})ว่า\s*$", prev) and not re.search(r"พระเจ้า|พระราชา|ราชกุมาร|พระนาง|เทวี|ท้าว|มหาราช", prev): lab = 'B'; why = 'turn-voc-trat'
+            elif re.search(r"ท่านพระ[ก-๛]+", prev) and re.search(r"(?:กล่าว|ถาม|ตอบ|พูด|บอก|เรียก)[ก-๛ \u0e00-\u0e7f]{0,60}ว่า\s*$", prev) and "พระผู้มีพระภาคตรัส" not in prev: lab = 'O'; why = 'turn-voc-disciple'
+            elif re.search(r"(?:กล่าว|ตรัส|ทูล|ถาม|ตอบ|พูด|บอก|สั่ง|เรียก)[ก-๛]{0,16}ว่า\s*$", prev): lab = None  # ผู้อื่นพูด หรือพระองค์ทรงเล่าคำของผู้อื่น: ใช้เสียงข้างมากด้านล่าง
+            elif re.match(r"\s*(?:\[[๐-๙]+\]\s*)?ดูกร(?:ท่าน|อาวุโส|ผู้มีอายุ)", t): lab = 'O'; why = 'turn-voc-tan'
+            elif last_lab == 'O' and RETELL.search(last_t) and not re.search(r"ตรัส", X[last_a:a0][RETELL.search(last_t).end():]): lab = 'O'; why = 'turn-voc-retell'  # ผู้อื่นกำลังเล่าทวนคำที่มีผู้กล่าวกะตน (…กล่าวกะข้าพระองค์ว่า) คำเรียกในคำเล่ายังเป็นของผู้เล่า
+            elif bshare >= 0.5: lab = 'B'; why = 'turn-voc-any'
+            if lab is None:
+                cnt = collections.Counter(l for l in labs if l in ('B', 'O')); tot_ = sum(cnt.values())
+                if tot_ >= 20:
+                    l0, c0 = cnt.most_common(1)[0]
+                    if c0 / tot_ >= 0.6: lab = l0; why = 'turn-major'
+        elif re.match(r"\s*(?:\[[๐-๙]+\]\s*)?ข้าแต่", t) or (len(ts) <= 250 and re.search(r"(?:พระเจ้าข้า|เจ้าข้า)[.\s]*$", t)): lab = 'O'; why = 'turn-notB'
+        elif re.match(r"\s*(?:\[[๐-๙]+\]\s*)?(?:ลำดับนั้น|ครั้งนั้น|ครั้นแล้ว|สมัยหนึ่ง|ข้าพเจ้าได้สดับ)", t): lab = None
+        else:
+            cnt = collections.Counter(l for l in labs if l in ('B', 'O'))
+            tot_ = sum(cnt.values())
+            if tot_ >= 20:
+                l0, c0 = cnt.most_common(1)[0]
+                if c0 / tot_ >= 0.6: lab = l0; why = 'turn-major'
+        if not lab and len(ts.strip()) < 25:
+            pend.append((a0, b0)); continue
+        if lab:
+            if lab != last_lab or lab != 'O': last_a = a0; last_t = ''
+            last_lab = lab; last_t = (last_t + t)[-1500:]
+            rng = [(pa, pb) for pa, pb in pend] + [(a0, b0)]
+        else:
+            rng = []
+        pend = []
+        for a0, b0 in rng:
+            ch = 0
+            for q in range(a0, b0):
+                if fin[q] in ('B', 'O', '?', None) and fin[q] != lab:
+                    fin[q] = lab; ch += 1 if X[q].strip() else 0
+            if ch:
+                stat[('*', '*', why, lab)] += ch
+                changed.append((sid, a0, b0, '*', lab, why))
+    # ท้ายคำพูดที่ตกเป็นคำบรรยาย: ช่วง N ต่อจากคำพูด ที่ก่อน "ดังนี้" ยังเป็นประโยคคำพูด (เธอ/เถิด/เรา…) → ผู้พูดคนเดิม
+    #   เช่น sn6.15 "…สังขารทั้งหลายมีความเสื่อมไปเป็นธรรมดา เธอทั้งหลายจงยังกิจทั้งปวงให้ถึงพร้อมด้วยความไม่ประมาทเถิด ดังนี้"
+    q = 1
+    while q < n:
+        if fin[q] == 'N' and fin[q - 1] in ('B', 'O'):
+            mt = re.match(r"\s*((?:(?!ครั้งนั้น|ลำดับนั้น|ครั้นแล้ว|สมัยนั้น|ว่า|ฯ|\[|\n|ตรัส|ทูล|กล่าว).){8,220}?)\s*(?=ดังนี้)", X[q:q + 260])
+            if mt and re.search(r"เธอ|เถิด|ท่าน(?!พระ)|เรา|ข้าพ|หม่อมฉัน", mt.group(1)) and all(fin[x] == 'N' for x in range(q, q + mt.end())):
+                for x in range(q, q + mt.end()): fin[x] = fin[q - 1]
+                stat[('*', '*', 'speech-tail', fin[q - 1])] += mt.end()
+                changed.append((sid, q, q + mt.end(), 'N', fin[q - 1], 'speech-tail'))
+                q += mt.end(); continue
+        q += 1
+    # ประโยคบรรยายพระอิริยาบถล้วน (ระหว่าง ฯ/ข้อ: มี "พระผู้มีพระภาค" + "ทรง/เสด็จ" ≥๓ ครั้ง ไม่มีคำพูด/คำเรียก/ว่า) = ผู้บรรยาย
+    #   เช่น dn16 [๑๔๔] "ลำดับนั้น พระผู้มีพระภาคออกจากสัญญาเวทยิตนิโรธ… เสด็จปรินิพพาน" (บาลีย่อ …pe… การจับคู่จึงเลื่อน)
+    for mpc in re.finditer(r"[^ฯ\[\n]+", X):
+        a_, b_ = mpc.start(), mpc.end(); t_ = mpc.group(0)
+        if b_ - a_ < 60 or 'พระผู้มีพระภาค' not in t_: continue
+        if len(re.findall(r"ทรง|เสด็จ", t_)) < 3: continue
+        if re.search(r"ดูกร|ข้าแต่|เรา|เธอ|ท่าน(?!พระ)|ข้าพ|ว่า|\?|ดังนี้|ผม|ถวายพระพร|มหาบพิตร|อาตมภาพ", t_) or re.match(r"\s*[ก-ฮ][ก-ฮะาิีึืุูั]{0,2}\.\s", t_): continue
+        ch = 0
+        for x in range(a_, b_):
+            if fin[x] in ('B', 'O', '?'): fin[x] = 'N'; ch += 1
+        if ch: stat[('*', '*', 'narr-dense', 'N')] += ch
+    # หลังวลีบรรยายที่ระบุชัดว่า "พระผู้มีพระภาค…ตรัส…ว่า" คำถัดไปเป็นพระดำรัส (เดิมติดผู้อื่นเพราะจับคู่เลื่อนหนึ่งท่อนที่รอยต่อ)
+    #   เว้นเมื่อวลีนั้นอยู่ในคำเล่าของผู้อื่น ("…ตรัสกะเรา/กะข้าพเจ้าว่า", ผู้เล่าใช้ เรา/ผม/ข้าพเจ้า) — ตัดสินถึงจุดเปลี่ยนวาระถัดไปเท่านั้น
+    for m in TRAT_B.finditer(X):
+        e0 = m.end()
+        if e0 >= n or fin[e0 if not X[e0].isspace() else min(n - 1, e0 + 1)] != 'O': continue
+        if any(fin[x] != 'N' for x in range(m.start(), m.end()) if X[x].strip()): continue
+        if not re.search(r"(?:ฯ|\n|\]|\?|^)\s*(?:ลำดับนั้น(?:แล)?|ครั้งนั้น(?:แล)?|ครั้นแล้ว)?\s*$", X[max(0, m.start() - 40):m.start()] + (X[m.start():m.start() + m.group(0).find('พระผู้มีพระภาค')] if 'พระผู้มีพระภาค' in m.group(0) else '')) and not re.search(r"(?:ส่วนข้างหนึ่ง|ถวายบังคม[ก-๛]*แล้ว|ประทับนั่ง[ก-๛ ]{0,30})\s*$", X[max(0, m.start() - 40):m.start()]): continue  # ต้องขึ้นประโยคใหม่ (คำเล่าทวนมักอยู่กลางประโยค)
+        if 'แล้วว่า' in m.group(0) or re.search(r"(?:ที่|ซึ่ง)\s+\S{0,25}\s*$", X[max(0, m.start() - 35):m.start()]): continue  # อนุประโยค "ธรรมที่พระผู้มีพระภาคตรัสแล้วว่า…" ไม่ใช่วาระใหม่
+        ctx = X[max(0, m.start() - 120):m.end()]
+        if re.search(r"กะเรา|แก่เรา|กะข้าพ|แก่ข้าพ|กะผม|แก่ผม|ข้าพเจ้า|อาตมา|ผม", ctx): continue
+        stop = re.search(r"ข้าแต่|ข้าพระองค์|พระเจ้าข้า|\n|\[|(?:^|\s)[ก-ฮ][ก-ฮะาิีึืุูั]{0,2}\.\s|ทูล|กล่าวว่า|ฯ", X[e0:e0 + 1500])
+        e1 = e0 + (stop.start() if stop else min(1500, n - e0))
+        if e1 - e0 < 6: continue
+        ch = 0
+        for x in range(e0, e1):
+            if fin[x] == 'O': fin[x] = 'B'; ch += 1
+        if ch:
+            stat[('*', '*', 'trat-B', 'B')] += ch
+            changed.append((sid, e0, e1, 'O', 'B', 'trat-B'))
+    spans = []
+    for q in range(n):
+        l = fin[q] or 'N'
+        if spans and spans[-1][2] == l: spans[-1][1] = q + 1
+        else: spans.append([q, q + 1, l])
+    out[v][str(u)] = spans
+tot = collections.Counter()
+for (ol, nl, why, lab), c in stat.items(): tot[why] += c
+print('chars by rule', dict(tot)); print('changed regions', len(changed), collections.Counter((c[3], c[4], c[5]) for c in changed).most_common(8))
+json.dump(changed, open('spk_changed.json', 'w'), ensure_ascii=False)
+if WRITE:
+    for v, d in out.items():
+        p = f'{D}/spk-v{v:02d}.json'; old = json.load(open(p)); old.update(d)
+        json.dump(old, open(p, 'w'), ensure_ascii=False, separators=(',', ':'))
+    print('written')

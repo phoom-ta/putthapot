@@ -1,0 +1,29 @@
+import json,sys,collections
+th=json.load(open('site/data/th-v25.json')); sp=json.load(open(sys.argv[1] if len(sys.argv)>1 else 'site/data/spk-v25.json'))
+S=json.load(open('cmp/smKN.json'))
+G={g:{x['id']:x['segs'] for x in json.load(open(f'site/data/kn-{g}.json'))} for g in ['dhp','ud','iti','snp']}
+I={m['id']:m for m in json.load(open('site/data/kn-index.json'))}
+U='ไม่ระบุผู้กล่าวในตัวบท'
+def code(s): return 'B' if s=='B' else 'N' if s in('N','H') else 'U' if s==U else '?' if s=='?' else 'O'
+MIN=int(sys.argv[2]) if len(sys.argv)>2 else 60
+tot=0
+for sid,o in S.items():
+    g=I[o.get('sid',sid)]['g']
+    if g not in sys.argv[3].split(','): continue
+    u=o['u'];X=th[u]['x'];n=len(X)
+    segs=[s for i_ in o.get('ids',[o.get('sid',sid)]) for s in G[g][i_]]
+    new=[None]*n
+    for k,a,b in o['m']:
+        for i in range(a,min(b,n)): new[i]=code(segs[k]['s'])
+    lab=[None]*n
+    for a,b,l in sp[str(u)]:
+        for i in range(a,b): lab[i]=l
+    i=0
+    while i<n:
+        if new[i] and lab[i]!=new[i] and not (new[i]=='N' and lab[i]=='H'):
+            j=i
+            while j<n and new[j]==new[i] and lab[j]==lab[i]: j+=1
+            if j-i>=MIN: tot+=j-i; print(sid,u,f'{i}-{j}','th',lab[i],'pali',new[i],X[i:j][:70].replace('\n','⏎'))
+            i=j
+        else: i+=1
+print('total chars',tot)

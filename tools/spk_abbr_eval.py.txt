@@ -1,0 +1,27 @@
+import json, sys, os, re
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.environ['NOABBR'] = '1'
+import spk_align as A
+D = sys.argv[1]
+I = {m['id']: m for m in json.load(open(D + '/mn-index.json'))}
+TH = {}
+from collections import Counter
+c = Counter(); bad = []
+NONSPK = {'ฯลฯ', 'ฯ', 'คือ', 'นี้', 'มี', 'ท่าน', 'จริง', 'มาก'}
+for sid, m in I.items():
+    if not m.get('th'): continue
+    v, us = m['th']
+    TH.setdefault(v, json.load(open(f'{D}/th-v{v:02d}.json')))
+    X = TH[v][us[0]]['x']
+    segs = [s for s in json.load(open(f'{D}/mn-{m["g"]}.json')) if s['id'] == sid][0]['segs']
+    for a, b, lab, pi, conf in A.align(segs, X):
+        t = X[a:b].strip()
+        mm = A.ABBR.match(t + ' ')
+        if not mm or mm.group(1) in NONSPK or re.search(r'[๐-๙]', mm.group(1)): continue
+        gold = 'B' if mm.group(1) == 'พ' else 'O'
+        if lab == '?': c['?'] += 1
+        elif lab == gold: c['ok'] += 1
+        else:
+            c['wrong_' + lab + '_gold' + gold] += 1; bad.append((sid, pi, lab, t[:70]))
+print(dict(c)); n = sum(c.values()); print('n', n, 'ok%', round(100 * c['ok'] / n, 1), 'falseB%', round(100 * sum(v for k, v in c.items() if k.startswith('wrong_B')) / n, 1))
+for x in bad[:int(sys.argv[2]) if len(sys.argv) > 2 else 0]: print(*x)

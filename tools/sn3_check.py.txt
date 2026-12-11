@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""ตรวจ short note ฉบับ ๓ ตามแบบฟอร์มกลาง §๗
+ใช้: python3 -I sn3_check.py <note.json> <data dir>
+ผล: ข้อผิดพลาด (ต้องแก้) + คำเตือน (ให้ห้องสนทนาทวน)
+"""
+import json, sys, re, collections
+N = json.load(open(sys.argv[1])); D = sys.argv[2]
+ERR, WARN = [], []
+IDX = {}
+for pre in ('dn', 'mn', 'sn', 'an', 'kn'):
+    for m in json.load(open(f'{D}/{pre}-index.json')):
+        IDX[m['id']] = m
+SEGS = {}  # sutta id -> segs
+SEG2S = {}  # seg prefix (an2.141) -> sutta id (an2.141-150)
+loaded = set()
+
+
+def load_group(sid):
+    m = IDX.get(sid)
+    if not m: return
+    g = m['g']
+    if g in loaded: return
+    loaded.add(g)
+    pre = 'kn' if g in ('dhp', 'ud', 'iti', 'snp') else re.match(r'[a-z]+', g).group(0)
+    f = f'{D}/{g}-{g}.json' if pre == 'kn' else f'{D}/{pre}-{g}.json'
+    for su in json.load(open(f)):
+        SEGS[su['id']] = su['segs']
+        for s in su['segs']:
+            SEG2S.setdefault(s['i'].split(':')[0], su['id'])
+
+
+def sutta_of(seg):
+    p = seg.split(':')[0]
+    if p in SEG2S: return SEG2S[p]
+    # หาช่วงที่ครอบ เช่น an2.141 ใน an2.141-150, dhp354 ใน dhp334-359
+    m = re.match(r'([a-z]+)(\d+)(?:\.(\d+))?$', p)
+    for sid, mm in IDX.items():
+        if not sid.startswith(m.group(1)): continue
+        if sid == p: load_group(sid); break
+        r = re.match(r'([a-z]+)(\d+)(?:\.(\d+))?(?:-(\d+))?$', sid)
+        if not r or r.group(1) != m.group(1): continue
+        if m.group(3) is None and r.group(3) is None and r.group(4):
+            if int(r.group(2)) <= int(m.group(2)) <= int(r.group(4)): load_group(sid); break
+        if m.group(3) and r.group(3) and r.group(2) == m.group(2) and r.group(4):
+            if int(r.group(3)) <= int(m.group(3)) <= int(r.group(4)): load_group(sid); break
+    return SEG2S.get(p)
+
+
+def segidx(sid, seg):
+    for k, s in enumerate(SEGS.get(sid, [])):
+        if s['i'] == seg: return k
+    return -1
+
+
+refs_all = []  # (where, ref, lv)
+
+
+def walk_sent(where, s):
+    for r in s.get('ref') or []:
+        refs_all.append((where, r, s.get('lv'), s))
+
+
+ids = collections.Counter()
+told = {}
+for sec in N['sections']:
+    ids[sec['id']] += 1
+    for pi, para in enumerate(sec['story']):
+        for s in para:
+            if s.get('id'): ids[s['id']] += 1; told[s['id']] = s
+            walk_sent(f"{sec['id']}/p{pi+1}", s)
+    for w in sec.get('warns', []): walk_sent(sec['id'] + '/warn', w)
+    q = sec.get('quote')
+    if q: refs_all.append((sec['id'] + '/quote', {'seg': q['seg'], 'to': q.get('to'), 'elided': q.get('elided')}, q.get('lv'), q))
+    for f in sec.get('figures', []):
+        ids[f['id']] += 1
+        for k in ('intent', 'how_to_read'):
+            if not f.get(k): ERR.append(f"รูป {f['id']}: ไม่มี {k}")
+        if not f.get('told_in'): ERR.append(f"รูป {f['id']}: ไม่มี told_in")
+        d = f.get('data', {})
+        items = []
+        for c in d.get('columns', []): items += c.get('steps', [])
+        for sd in d.get('sides', []): items += sd.get('items', [])
+        items += d.get('inputs', []) + ([d['meet']] if d.get('meet') else []) + d.get('then', [])  # รูปแบบ converge (v59)
+        items += d.get('items', []) + d.get('steps', []) + d.get('rows', []) if isinstance(d.get('rows', []), list) and d.get('rows') and 'cells' in (d.get('rows') or [{}])[0] else d.get('items', []) + d.get('steps', [])
+        for it in items:
+            for r in it.get('ref') or []:
+                refs_all.append((f"{sec['id']}/{f['id']}", r, it.get('lv'), it))
+        # รูปที่ไม่ได้เล่า: ท่อนแรกของขั้นต้องตรงกับช่วงใดช่วงหนึ่งในประโยค told_in
+        spans = []
+        for t in f.get('told_in', []):
+            if t not in told: ERR.append(f"รูป {f['id']}: told_in ชี้ {t} ที่ไม่มี"); continue
+            for r in told[t].get('ref') or []:
+                spans.append(r)
+        f['_items'] = items; f['_spans'] = spans
+for x in ('core',):
+    for nd in N['core']['nodes']:
+        if nd['section'] not in [s['id'] for s in N['sections']]: ERR.append(f"จุดแกน {nd['id']} ชี้ส่วน {nd['section']} ที่ไม่มี")
+    for l in N['core']['links']:
+        if l['kind'] == 'sutta' and not l.get('ref'): ERR.append(f"เส้นแกน {l['from']}→{l['to']} ชนิด sutta ไม่มี ref")
+        if l['kind'] == 'room' and not l.get('why'): ERR.append(f"เส้นแกน {l['from']}→{l['to']} ชนิด room ไม่มี why")
+        for r in l.get('ref') or []: refs_all.append(('core-link', r, 'A', l))
+    for k in ('center', 'basis'):
+        if N['core'].get(k): walk_sent('core-' + k, N['core'][k])
+for s in N.get('close', {}).get('story', []):
+    for x in s: walk_sent('close', x)
+for x in N.get('close', {}).get('synthesis', []): walk_sent('synthesis', x)
+for g in N.get('glossary', []): walk_sent('glossary:' + g['term'], g)
+for k, c in ids.items():
+    if c > 1: ERR.append(f"id ซ้ำ: {k} ×{c}")
+used = set()
+rangeinfo = {}
+for where, r, lv, s in refs_all:
+    sid = sutta_of(r['seg'])
+    if not sid: ERR.append(f"{where}: ไม่พบสูตรของ {r['seg']}"); continue
+    a = segidx(sid, r['seg'])
+    if a < 0: ERR.append(f"{where}: ไม่มีท่อน {r['seg']} ใน {sid}"); continue
+    b = a
+    if r.get('to'):
+        if sutta_of(r['to']) != sid: ERR.append(f"{where}: {r['seg']}–{r['to']} ข้ามสูตร"); continue
+        b = segidx(sid, r['to'])
+        if b < 0: ERR.append(f"{where}: ไม่มีท่อน {r['to']}"); continue
+        if b < a: ERR.append(f"{where}: {r['seg']}–{r['to']} กลับลำดับ"); continue
+    used.add(sid)
+    segs = SEGS[sid][a:b + 1]
+    rangeinfo[(r['seg'], r.get('to'))] = (sid, a, b)
+    body = [x for x in segs if x['s'] not in ('H',) and ':0.' not in x['i']]
+    if lv == 'A':
+        bad = [x['i'] for x in body if x['s'] not in ('B', 'N') and x['p'].strip()]
+        if bad: WARN.append(f"{where}: ระดับ A แต่ป้ายบาลีไม่ใช่พระดำรัส {bad[:4]}{'…' if len(bad) > 4 else ''} (ป้าย {SEGS[sid][segidx(sid, bad[0])]['s'][:30]})")
+    if lv in ('B', 'C', 'U', 'BP'):
+        bb = [x['i'] for x in body if x['s'] == 'B']
+        if bb and lv != 'B': WARN.append(f"{where}: ระดับ {lv} แต่ป้ายบาลีเป็นพระดำรัส {bb[:3]}")
+    el = [x['i'] for x in body if (not x['p'].strip()) or re.search(r"…|\bpe\b|\.\.\.", x['p'])]
+    if el and not r.get('elided'): WARN.append(f"{where}: ช่วง {r['seg']}{'–'+r['to'] if r.get('to') else ''} มีท่อนย่อ {el[:3]} แต่ไม่ได้ใส่ elided")
+    if b - a + 1 > 12: WARN.append(f"{where}: ช่วงยาว {b-a+1} ท่อน ({r['seg']}–{r.get('to')})")
+# รูปที่ไม่ได้เล่า
+for sec in N['sections']:
+    for f in sec.get('figures', []):
+        sp = []
+        for r in f['_spans']:
+            ri = rangeinfo.get((r['seg'], r.get('to')))
+            if ri: sp.append(ri)
+        for it in f['_items']:
+            for r in it.get('ref') or []:
+                ri = rangeinfo.get((r['seg'], r.get('to')))
+                if not ri: continue
+                if not any(s[0] == ri[0] and not (ri[2] < s[1] or ri[1] > s[2]) for s in sp):
+                    WARN.append(f"รูป {f['id']}: ช่อง \"{(it.get('text') or ' '.join(it.get('cells', [])))[:40]}\" ({r['seg']}) ไม่มีประโยคใน told_in ที่อ้างช่วงเดียวกัน")
+                break
+        del f['_items'], f['_spans']
+miss = sorted(s for s in used if s not in N['suttas'])
+for s in miss: ERR.append(f"สูตร {s} ถูกอ้างแต่ไม่มีสรุปใน suttas")
+print(f"ช่วงอ้าง {len(refs_all)} · สูตรที่อ้าง {len(used)} · ส่วน {len(N['sections'])} · รูป {sum(len(s.get('figures', [])) for s in N['sections'])}")
+print(f"ข้อผิดพลาด {len(ERR)}"); [print('  ✘', e) for e in ERR]
+print(f"คำเตือน {len(WARN)}"); [print('  ⚠', w) for w in WARN]

@@ -1,0 +1,26 @@
+"""กฎ S2: ท่อนแรกของคำพูดที่ติดป้าย B แต่คำบรรยายนำหน้า (ท่อน N ที่จบด้วย etadavoca:/abhāsi:/āha:/avoca: ฯลฯ) ไม่มีประธาน bhagavā/satthā/tathāgato
+พิมพ์ทีละกลุ่ม (รหัสท่อนแรก–สุดท้ายของคำพูดที่ติด B ต่อเนื่อง) พร้อมคำบรรยาย"""
+import json,glob,re,sys,collections,os
+OK=set(open('build/suspect_ok.txt').read().split()) if os.path.exists('build/suspect_ok.txt') and '--raw' not in sys.argv else set()  # ตรวจแล้วว่าไม่ผิด (คำเล่าซ้อน/ประธานคือพระผู้มีพระภาคที่ละไว้)
+INTRO=re.compile(r'(etadavoca|abhāsi|āha|avoca|ajjhabhāsi|bhāsati|abhāsitthā|udānesi|paccabhāsi|vadeti|gāthāyo|gāthaṁ|abhāsiṁ|pucchi|āmantesi)[:;,]?\s*$|:\s*$')
+SUBJ=re.compile(r'\b(bhagavā|satthā|tathāgato|bhagavāti)\b|bhagavato etadahosi|bhagavato … etadahosi',re.I)
+res=collections.defaultdict(list)
+for nk in [a for a in sys.argv[1:] if not a.startswith('--')]:
+    for f in sorted(glob.glob(f'site/data/{nk}-*.json')):
+        if f.endswith('index.json'): continue
+        for su in json.load(open(f)):
+            S=su['segs']
+            for j,s in enumerate(S):
+                if s['s']!='B' or j==0: continue
+                pv=S[j-1]
+                if pv['s']!='N' or not INTRO.search(pv['p'].strip()): continue
+                if SUBJ.search(pv['p']): continue
+                # ไม่นับคำบรรยายที่ไม่มีผู้พูดเลย (เช่น "Tatra kho bhagavā..." อยู่ไกลกว่า) — ดูท่อน N ย้อนไปถึง 3 ท่อน
+                back=' '.join(x['p'] for x in S[max(0,j-4):j] if x['s']=='N')
+                k=j
+                while k+1<len(S) and S[k+1]['s']=='B': k+=1
+                None if s['i'] in OK else res[nk].append((s['i'],S[k]['i'],k-j+1,pv['p'][-110:],s['p'][:70]))
+for nk,v in res.items():
+    print(nk,len(v),'กลุ่ม',sum(x[2] for x in v),'ท่อน')
+    if '-v' in sys.argv[0] or True:
+        for x in v: print('  %s–%s (%d) ‹%s› %s'%x)

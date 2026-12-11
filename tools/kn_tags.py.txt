@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""ใช้ข้อแก้ป้ายบาลีจาก kn_overrides.json กับ data/kn-*.json แล้วนับ b/o/u ใน kn-index ใหม่
+ใช้: kn_tags.py <data dir> <kn_overrides.json>"""
+import json, sys
+D, OV = sys.argv[1], json.load(open(sys.argv[2]))
+UNATTR = 'ไม่ระบุผู้กล่าวในตัวบท'
+idx = json.load(open(f'{D}/kn-index.json')); by = {m['id']: m for m in idx}
+for g in ('dhp', 'ud', 'iti', 'snp'):
+    f = f'{D}/{g}-{g}.json'; data = json.load(open(f)); ch = 0
+    for su in data:
+        mp = OV['pali'].get(su['id'])
+        if mp:
+            for s in su['segs']:
+                if s['s'] in mp:
+                    s['s'], s['l'] = mp[s['s']], ('A' if mp[s['s']] == 'B' else ''); ch += 1
+        for sg in su['segs']:
+            if sg['i'] in OV.get('pali_seg', {}):
+                sg['s'], sg['l'] = OV['pali_seg'][sg['i']], ('A' if OV['pali_seg'][sg['i']] == 'B' else ''); ch += 1
+        m = by[su['id']]
+        m['b'] = len([s for s in su['segs'] if s['s'] == 'B'])
+        m['u'] = sum(1 for s in su['segs'] if s['s'] == UNATTR)
+        m['o'] = sorted({s['s'] for s in su['segs'] if s['s'] not in ('B', 'N', 'H')})[:6]
+    json.dump(data, open(f, 'w'), ensure_ascii=False, separators=(',', ':'))
+    print(g, 'changed', ch)
+json.dump(idx, open(f'{D}/kn-index.json', 'w'), ensure_ascii=False, separators=(',', ':'))

@@ -1,0 +1,22 @@
+"""v53 รอบ ๒: สระหน้า (เ แ โ ใ ไ) สลับกับวรรณยุกต์/สระบนล่าง และมีช่องว่างแทรก เช่น "กเ็ ป็น" → "ก็เป็น", "อยูแ่ ล" → "อยู่แล"
+และ "ผอู้ื่น" → "ผู้อื่น" — รักษาความยาว (ช่องว่างที่แทรกกลายเป็น U+200B หน้าสระหน้า)
+ใช้: python3 -I th_pdf_v53b.py <data dir> [--write]"""
+import json,sys,re,collections
+D=sys.argv[1]; W='--write' in sys.argv
+VOW='ัิีึืฺุู็'; TONE='่้๊๋์ํ๎'
+M=f'[{VOW}{TONE}]'
+R1=re.compile(f'([ก-ฮ]{M}*)([เแโใไ])({M}+) ')
+def f1(m):
+    marks=''.join(sorted(m.group(3),key=lambda c: c in TONE))
+    return m.group(1)+marks+'​'+m.group(2)
+c=collections.Counter()
+for v in range(9,26):
+    fn=f'{D}/th-v{v:02d}.json'; T=json.load(open(fn)); ch=0
+    for u in T:
+        x=u['x']; y,n=R1.subn(f1,x); c['R1']+=n
+        for a,b in (('ผอูุ้','ผู้อุ'),('ผอู้','ผู้อ')):
+            k=y.count(a); c[a]+=k; y=y.replace(a,b)
+        assert len(y)==len(x)
+        if y!=x: u['x']=y; ch+=1
+    if W and ch: json.dump(T,open(fn,'w'),ensure_ascii=False,separators=(',',':'))
+print(dict(c))

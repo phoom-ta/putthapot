@@ -1,0 +1,242 @@
+"""ภาพประกอบ short note อริยบุคคล ฉบับ ๓ (เพิ่มจาก arya_art.py)"""
+import math
+from pcs_art import _t, _arrow, _flame, _tree, _person
+from arya_art import SVG, _panel, _head, WATER, DEEP
+
+NID = 'ariya-puggala'
+
+
+def link(sec, inner, label=''):
+    return f'<a href="#snote/{NID}/{sec}" data-go="{sec}" class="artlink" aria-label="ไปส่วน {label}">{inner}</a>'
+
+
+def why4():
+    """ส่วนนำ: น้ำตา · เต่าตาบอด · หอกสามร้อย · จักรพรรดิกับอริยสาวก (SN 15.3, 56.47, 56.35, 55.1)"""
+    W, H = 800, 300
+    s = [SVG(W, H, 'สี่ภาพ: น้ำตามากกว่ามหาสมุทร เต่าตาบอดกับแอก หอกสามร้อยเล่ม และพระเจ้าจักรพรรดิกับอริยสาวก')]
+    T = [('๑ น้ำตา', 'SN 15.3', DEEP), ('๒ เต่าตาบอด', 'SN 56.47', '#3a8f6a'), ('๓ หอกสามร้อย', 'SN 56.35', '#c0563a'), ('๔ ทวีปทั้งสี่', 'SN 55.1', '#c9a227')]
+    for i, (a, b, c) in enumerate(T):
+        x0 = 8 + i * 198
+        s.append(_panel(x0, 8, 188, H - 16, c))
+        s.append(_t(x0 + 94, 32, a, 13.5, fill=c, weight=700)); s.append(_t(x0 + 94, 48, b, 11, fill='var(--muted)'))
+        if i < 3: s.append(f'<path d="M{x0 + 190},{H / 2} l6,0" stroke="var(--muted)" stroke-width="2"/><path d="M{x0 + 192},{H / 2 - 5} l6,5 l-6,5" stroke="var(--muted)" stroke-width="2" fill="none"/>')
+    # ๑ น้ำตาหยดหนึ่ง กับมหาสมุทรสี่ — น้ำตามากกว่า
+    x0 = 8
+    for k in range(4):
+        cx, cy = x0 + 40 + (k % 2) * 44, 90 + (k // 2) * 34
+        s.append(f'<ellipse cx="{cx}" cy="{cy}" rx="20" ry="11" fill="{WATER}" opacity=".55"/>')
+    s.append(_t(x0 + 62, 150, 'มหาสมุทรทั้งสี่', 11, fill='var(--muted)'))
+    s.append(f'<path d="M{x0 + 150},70 C{x0 + 128},104 {x0 + 118},130 {x0 + 118},150 a32,32 0 0 0 64,0 C{x0 + 182},130 {x0 + 172},104 {x0 + 150},70 Z" fill="{WATER}" stroke="{DEEP}" stroke-width="2"/>')
+    s.append(_t(x0 + 150, 158, '&gt;', 22, fill='#fff', weight=700))
+    s.append(_t(x0 + 94, 214, 'น้ำตาที่หลั่งตลอด', 12, fill='var(--ink)', weight=700))
+    s.append(_t(x0 + 94, 230, 'สงสารที่ไม่รู้ต้น', 12, fill='var(--ink)', weight=700))
+    s.append(_t(x0 + 94, 252, 'มากกว่าน้ำในมหาสมุทร', 11.5, fill='var(--muted)'))
+    # ๒ เต่าตาบอด
+    x0 = 206
+    s.append(f'<rect x="{x0 + 10}" y="120" width="168" height="110" fill="{WATER}" opacity=".3"/>')
+    s.append(f'<path d="M{x0 + 10},120 q21,-8 42,0 t42,0 t42,0 t42,0" stroke="{DEEP}" stroke-width="2" fill="none"/>')
+    s.append(f'<rect x="{x0 + 104}" y="104" width="64" height="12" rx="4" fill="#8a6a45" transform="rotate(-8 {x0 + 136} 110)"/><ellipse cx="{x0 + 136}" cy="110" rx="7" ry="4" fill="var(--panel)" transform="rotate(-8 {x0 + 136} 110)"/>')
+    s.append(f'<ellipse cx="{x0 + 62}" cy="150" rx="30" ry="16" fill="#4f7a3a"/><ellipse cx="{x0 + 96}" cy="140" rx="10" ry="7" fill="#6a9a4c"/>')
+    s.append(f'<path d="M{x0 + 92},137 l8,6 M{x0 + 100},137 l-8,6" stroke="#1b1410" stroke-width="1.6"/>')
+    s.append(f'<path d="M{x0 + 96},176 L{x0 + 96},208" stroke="{DEEP}" stroke-width="1.6" stroke-dasharray="3 3"/>')
+    s.append(_t(x0 + 94, 224, '๑๐๐ ปีโผล่ครั้งหนึ่ง', 10.5, fill='var(--muted)'))
+    s.append(_t(x0 + 94, 252, 'ยังเร็วกว่าคนพาลที่ตกวินิบาต', 11.5, fill='var(--ink)', weight=700))
+    s.append(_t(x0 + 94, 268, 'แล้วกลับมาเป็นมนุษย์', 11.5, fill='var(--ink)', weight=700))
+    # ๓ หอกสามร้อย
+    x0 = 404
+    s.append(f'<g transform="translate({x0 + 94},64) scale(.8) translate({-(x0 + 94)},0)">' + _person(x0 + 94, 0) + '</g>')
+    for k in range(9):
+        a = math.radians(-160 + k * 40)
+        x1, y1 = x0 + 94 + 70 * math.cos(a), 140 + 62 * math.sin(a)
+        x2, y2 = x0 + 94 + 40 * math.cos(a), 140 + 36 * math.sin(a)
+        s.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="#c0563a" stroke-width="2.4"/><circle cx="{x2:.1f}" cy="{y2:.1f}" r="2.4" fill="#c0563a"/>')
+    s.append(_t(x0 + 94, 252, 'วันละ ๓๐๐ เล่ม ตลอด ๑๐๐ ปี', 11.5, fill='var(--ink)', weight=700))
+    s.append(_t(x0 + 94, 268, 'แลกกับการตรัสรู้อริยสัจ ๔ ยังคุ้ม', 11.5, fill='var(--ink)', weight=700))
+    # ๔ จักรพรรดิ vs อริยสาวก
+    x0 = 602
+    s.append(f'<circle cx="{x0 + 50}" cy="98" r="14" fill="var(--panel)" stroke="#c9a227" stroke-width="3"/><path d="M{x0 + 38},84 l4,-10 l6,8 l4,-10 l6,8 l4,-8 l2,12 z" fill="#c9a227"/>')
+    s.append(f'<path d="M{x0 + 50},112 L{x0 + 50},160 M{x0 + 50},124 L{x0 + 30},146 M{x0 + 50},124 L{x0 + 70},146" stroke="#c9a227" stroke-width="5" stroke-linecap="round"/>')
+    s.append(f'<circle cx="{x0 + 50}" cy="186" r="16" fill="none" stroke="#c9a227" stroke-width="3"/>' + ''.join(f'<line x1="{x0 + 50}" y1="186" x2="{x0 + 50 + 16 * math.cos(math.radians(a)):.1f}" y2="{186 + 16 * math.sin(math.radians(a)):.1f}" stroke="#c9a227" stroke-width="2"/>' for a in range(0, 360, 45)))
+    s.append(_t(x0 + 50, 222, 'ทวีปทั้งสี่', 10.5, fill='var(--muted)'))
+    s.append(f'<circle cx="{x0 + 138}" cy="104" r="13" fill="var(--panel)" stroke="var(--accent)" stroke-width="3"/>')
+    s.append(f'<path d="M{x0 + 124},120 L{x0 + 152},120 L{x0 + 158},170 L{x0 + 118},170 Z" fill="color-mix(in srgb,#8a6a45 55%, var(--panel))" stroke="var(--accent)" stroke-width="2"/>')
+    s.append(f'<path d="M{x0 + 126},140 l8,4 M{x0 + 142},152 l8,-3" stroke="var(--muted)" stroke-width="1.6"/>')
+    for k, w in enumerate(('พุทธ', 'ธรรม', 'สงฆ์', 'ศีล')):
+        s.append(f'<rect x="{x0 + 108}" y="{180 + k * 14}" width="60" height="12" rx="6" fill="color-mix(in srgb,var(--accent) 22%, var(--panel))"/>' + _t(x0 + 138, 190 + k * 14, w, 9.5, fill='var(--accent)', weight=700))
+    s.append(_t(x0 + 94, 252, 'ธรรม ๔ ของผู้นุ่งผ้าเก่า', 11.5, fill='var(--ink)', weight=700))
+    s.append(_t(x0 + 94, 268, 'มีค่ากว่าทวีปทั้งสี่', 11.5, fill='var(--ink)', weight=700))
+    s.append('</svg>'); return ''.join(s)
+
+
+def dog():
+    """SN 22.99: สุนัขล่ามเชือกไว้กับหลัก วิ่งวนรอบหลัก"""
+    W, H = 720, 270
+    s = [SVG(W, H, 'สุนัขที่ถูกล่ามกับหลักวิ่งวนรอบหลัก เทียบปุถุชนที่วนรอบขันธ์ ส่วนอริยสาวกไม่วน')]
+    s.append(_panel(8, 8, 410, H - 16, 'var(--warn)')); s.append(_panel(430, 8, 282, H - 16, 'var(--accent)'))
+    s.append(_t(213, 34, 'ปุถุชนผู้ไม่ได้สดับ', 14, fill='var(--warn)', weight=700))
+    s.append(_t(571, 34, 'อริยสาวกผู้ได้สดับ', 14, fill='var(--accent)', weight=700))
+    cx, cy = 150, 150
+    s.append(f'<rect x="{cx - 7}" y="{cy - 56}" width="14" height="96" rx="3" fill="#7a5a3a"/>')
+    s.append(f'<ellipse cx="{cx}" cy="{cy + 8}" rx="96" ry="44" fill="none" stroke="var(--warn)" stroke-width="2" stroke-dasharray="6 6"/>')
+    s.append(f'<path d="M{cx + 86},{cy + 26} l10,-8 l2,12" stroke="var(--warn)" stroke-width="2" fill="none"/>')
+    dx, dy = cx + 78, cy + 34
+    s.append(f'<line x1="{cx}" y1="{cy - 20}" x2="{dx - 20}" y2="{dy - 10}" stroke="#c9a227" stroke-width="2"/>')
+    s.append(f'<ellipse cx="{dx}" cy="{dy}" rx="24" ry="11" fill="#b08a5a"/><circle cx="{dx - 22}" cy="{dy - 10}" r="10" fill="#b08a5a"/><path d="M{dx - 28},{dy - 18} l-4,-10 l8,6 z" fill="#8a6a45"/>')
+    for k in (-14, -4, 8, 18): s.append(f'<line x1="{dx + k}" y1="{dy + 8}" x2="{dx + k - 3}" y2="{dy + 22}" stroke="#8a6a45" stroke-width="3.5" stroke-linecap="round"/>')
+    s.append(f'<path d="M{dx + 22},{dy - 4} q12,-10 8,-18" stroke="#8a6a45" stroke-width="3" fill="none"/>')
+    s.append(_t(cx, cy - 64, 'หลัก = ขันธ์ที่เห็นว่าเป็นตน', 11.5, fill='var(--ink)', weight=700))
+    s.append(_t(330, 100, 'วิ่งรอบหลัก', 12, fill='var(--warn)', weight=700))
+    s.append(_t(330, 118, 'ยืนก็ใกล้หลัก', 12, fill='var(--warn)'))
+    s.append(_t(330, 136, 'นอนก็ใกล้หลัก', 12, fill='var(--warn)'))
+    s.append(_t(213, H - 22, 'วนอยู่รอบรูป เวทนา สัญญา สังขาร วิญญาณ · ไม่พ้นทุกข์', 12, fill='var(--ink)', weight=700))
+    # อริยสาวก: หลักกับเชือกขาด คนเดินจากไป
+    s.append(f'<rect x="488" y="94" width="14" height="96" rx="3" fill="#7a5a3a" opacity=".6"/>')
+    s.append(f'<path d="M495,120 l18,10 M522,136 l14,8" stroke="#c9a227" stroke-width="2"/><path d="M514,126 l6,12" stroke="var(--warn)" stroke-width="2.4"/>')
+    s.append(_person(640, 70, 'var(--accent)'))
+    s.append(_arrow(560, 200, 610, 200, 'var(--accent)', 3))
+    s.append(_t(571, H - 22, 'ไม่เห็นขันธ์เป็นตน · ไม่วน · พ้นทุกข์', 12, fill='var(--ink)', weight=700))
+    s.append('</svg>'); return ''.join(s)
+
+
+def coal():
+    """MN 48: เด็กอ่อนนอนหงาย มือแตะถ่านไฟ รีบชักกลับ"""
+    W, H = 720, 240
+    s = [SVG(W, H, 'เด็กอ่อนนอนหงายเผลอแตะถ่านไฟแล้วรีบชักมือกลับ เทียบผู้ถึงพร้อมด้วยทิฏฐิที่รีบแสดงอาบัติ')]
+    s.append(_panel(8, 8, 380, H - 16, '#e07a3a')); s.append(_panel(400, 8, 312, H - 16, 'var(--accent)'))
+    s.append(_t(198, 32, 'อุปมา: เด็กอ่อนนอนหงาย', 14, fill='#e07a3a', weight=700))
+    s.append(f'<rect x="40" y="150" width="230" height="16" rx="8" fill="color-mix(in srgb,var(--muted) 30%, var(--panel))"/>')
+    s.append(f'<ellipse cx="160" cy="136" rx="62" ry="20" fill="#f1d6b8" stroke="#c49a74" stroke-width="2"/><circle cx="84" cy="128" r="22" fill="#f1d6b8" stroke="#c49a74" stroke-width="2"/>')
+    s.append('<circle cx="78" cy="124" r="2" fill="#1b1410"/><circle cx="90" cy="124" r="2" fill="#1b1410"/><path d="M78,134 q6,-6 12,0" stroke="#1b1410" stroke-width="1.6" fill="none"/>')
+    s.append('<path d="M200,124 C240,96 270,96 288,112" stroke="#c49a74" stroke-width="9" fill="none" stroke-linecap="round"/>')
+    s.append('<path d="M200,124 C230,84 220,70 206,64" stroke="#c49a74" stroke-width="9" fill="none" stroke-linecap="round" stroke-dasharray="2 0" opacity=".9"/>')
+    s.append(_arrow(286, 96, 228, 64, '#e07a3a', 2.6))
+    for k in range(5):
+        s.append(f'<circle cx="{300 + (k % 3) * 12}" cy="{122 - (k // 3) * 10}" r="6" fill="#e0602a"/>')
+    s.append(_flame(312, 116, 24, .6, .8))
+    s.append(_t(312, 150, 'ถ่านไฟ', 11, fill='var(--muted)'))
+    s.append(_t(198, H - 22, 'มือหรือเท้าแตะถ่านไฟ → รีบชักกลับทันที', 12, fill='var(--ink)', weight=700))
+    s.append(_t(556, 32, 'ตรัสเทียบ: ผู้ถึงพร้อมด้วยทิฏฐิ', 13.5, fill='var(--accent)', weight=700))
+    for k, (a, b) in enumerate((('ต้องอาบัติชนิดที่ออกได้', ''), ('รีบแสดง เปิดเผย ทำให้ตื้น', 'แก่ศาสดาหรือเพื่อนพรหมจารีผู้รู้'), ('แล้วถึงความสำรวมต่อไป', ''))):
+        y = 70 + k * 52
+        s.append(f'<rect x="420" y="{y - 18}" width="272" height="{40 if b else 30}" rx="9" fill="color-mix(in srgb,var(--accent) {8 + k * 6}%, var(--panel))" stroke="var(--line)"/>')
+        s.append(_t(556, y + 2, a, 12.5, fill='var(--ink)', weight=700))
+        if b: s.append(_t(556, y + 17, b, 11, fill='var(--muted)'))
+        if k < 2: s.append(f'<path d="M556,{y + (24 if b else 14)} l0,8" stroke="var(--muted)" stroke-width="2"/>')
+    s.append('</svg>'); return ''.join(s)
+
+
+def sparks():
+    """AN 7.55: สะเก็ดจากกระทะเหล็กที่ร้อนทั้งวัน ๗ แบบ = ปุริสคติ ๗ (ห้าชื่อ)"""
+    W, H = 840, 410
+    s = [SVG(W, H, 'สะเก็ดไฟจากกระทะเหล็กที่ถูกตี เจ็ดแบบ ตั้งแต่ดับทันทีจนถึงลามเผาป่า')]
+    s.append(f'<rect x="8" y="8" width="{W - 16}" height="{H - 16}" rx="14" fill="var(--panel)" stroke="var(--line)"/>')
+    # กระทะยาวพาดบนสุด ค้อนตีด้านซ้าย
+    s.append('<path d="M30,62 Q420,96 810,62 Z" fill="#5a4a3e" stroke="#e0602a" stroke-width="3"/>')
+    s.append('<rect x="20" y="22" width="12" height="36" rx="3" fill="#7a5a3a" transform="rotate(-30 26 40)"/><rect x="6" y="16" width="34" height="16" rx="3" fill="#888" transform="rotate(-30 23 24)"/>')
+    s.append(_t(420, 40, 'กระทะเหล็กที่ร้อนทั้งวัน ถูกตี สะเก็ดกระเด็นออก', 12.5, fill='#e0602a', weight=700))
+    ground = 300
+    s.append(f'<line x1="20" y1="{ground}" x2="{W - 20}" y2="{ground}" stroke="#8a6a45" stroke-width="3"/>')
+    cols = [70, 180, 290, 400, 520, 640, 760]
+    names = ['อันตรา-\nปรินิพพายี', 'อันตรา-\nปรินิพพายี', 'อันตรา-\nปรินิพพายี', 'อุปหัจจ-\nปรินิพพายี', 'อสังขาร-\nปรินิพพายี', 'สสังขาร-\nปรินิพพายี', 'อุทธังโสโต-\nอกนิฏฐคามี']
+    desc = ['เกิดแล้วดับ', 'ลอยขึ้นแล้วดับ', 'ไม่ทันถึงพื้น', 'ดับเมื่อกระทบพื้น', 'เผากองเล็ก', 'เผากองใหญ่', 'ลามเผาป่า']
+    tint = ['#e0a43a', '#e0a43a', '#e0a43a', '#e07a3a', '#d0602a', '#c0502a', '#a8402a']
+    def spark(x, y, r=5, op=1):
+        return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r * 2.2:.1f}" fill="#ffb52e" opacity="{op * .25:.2f}"/><circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="#ffb52e" opacity="{op}"/>'
+    def out(x, y):
+        return f'<path d="M{x - 6},{y - 6} l12,12 M{x + 6},{y - 6} l-12,12" stroke="var(--muted)" stroke-width="1.8"/>'
+    for i, x in enumerate(cols):
+        s.append(f'<line x1="{x}" y1="84" x2="{x}" y2="{ground}" stroke="color-mix(in srgb,{tint[i]} 25%, transparent)" stroke-width="1"/>')
+        if i == 0:
+            s.append(spark(x, 96, 5)); s.append(out(x + 16, 96))
+        elif i == 1:
+            s.append(f'<path d="M{x},86 Q{x + 24},48 {x + 30},60" stroke="{tint[i]}" stroke-width="1.8" fill="none" stroke-dasharray="3 4"/>'); s.append(spark(x + 30, 60, 4.5)); s.append(out(x + 44, 52))
+        elif i == 2:
+            s.append(f'<path d="M{x},86 L{x},186" stroke="{tint[i]}" stroke-width="1.8" stroke-dasharray="3 4"/>'); s.append(spark(x, 190, 4.5)); s.append(out(x + 16, 190))
+        elif i == 3:
+            s.append(f'<path d="M{x},86 L{x},{ground - 8}" stroke="{tint[i]}" stroke-width="1.8" stroke-dasharray="3 4"/>'); s.append(spark(x, ground - 5, 4.5)); s.append(out(x + 16, ground - 12))
+        else:
+            n = {4: 1, 5: 2, 6: 3}[i]
+            s.append(f'<path d="M{x},86 L{x},{ground - 30}" stroke="{tint[i]}" stroke-width="1.8" stroke-dasharray="3 4"/>')
+            for k in range(n + 1):
+                bx = x - n * 9 + k * 18
+                s.append(f'<path d="M{bx - 12},{ground} L{bx},{ground - 12 - n * 5} L{bx + 12},{ground} Z" fill="#b8925a"/>')
+            s.append(_flame(x, ground - 2, 22 + n * 9, .7 + n * .12, .92))
+            if i == 6:
+                for k in range(3): s.append(_tree(x + 22 + k * 10 - 10, ground, 34 - k * 4, 11, '#5f9a3c'))
+                s.append(_flame(x + 26, ground - 2, 30, .65, .75))
+                s.append(_arrow(x + 4, ground - 70, x + 40, ground - 70, '#a8402a', 2))
+        s.append(f'<circle cx="{x}" cy="{ground + 18}" r="10" fill="{tint[i]}"/>' + _t(x, ground + 22, '๑๒๓๔๕๖๗'[i], 11, fill='#fff', weight=700))
+        lines = names[i].split('\n')
+        for k, ln in enumerate(lines):
+            s.append(_t(x, ground + 46 + k * 15, ln, 12.5, fill=tint[i], weight=700))
+        s.append(_t(x, ground + 48 + len(lines) * 15, desc[i], 11.5, fill='var(--muted)'))
+    s.append('</svg>'); return ''.join(s)
+
+
+def fetters(d, sec_of):
+    """อินโฟกราฟิกสังโยชน์ ๑๐ × ขั้น — ข้อมูลจาก f-fetters.data ของห้องสนทนา"""
+    F = d['fetters']; G = {g['id']: g for g in d['groups']}; ST = d['stages']
+    x0, cw, lw = 128, 47, 118
+    W = x0 + cw * 10 + 12
+    top = 128; rh = 42; H = top + rh * len(ST) + 30
+    s = [SVG(W, H, 'สังโยชน์สิบข้อกับขั้นอริยบุคคล ขีดฆ่าข้อที่ตัวบทตรัสว่าละแล้ว')]
+    s.append(f'<rect x="4" y="4" width="{W - 8}" height="{H - 8}" rx="14" fill="var(--panel)" stroke="var(--line)"/>')
+    X = lambda n: x0 + (n - 1) * cw
+    def band(a, b, y, label, col, dashed=False):
+        dd = ' stroke-dasharray="5 4"' if dashed else ''
+        return (f'<rect x="{X(a) + 2}" y="{y}" width="{(b - a + 1) * cw - 4}" height="18" rx="9" fill="color-mix(in srgb,{col} {10 if dashed else 22}%, var(--panel))" stroke="{col}" stroke-width="1.4"{dd}/>'
+                + _t(X(a) + (b - a + 1) * cw / 2, y + 13, label, 10.5, fill=col, weight=700))
+    s.append(band(1, 5, 16, G['lower']['label'], '#c0563a'))
+    s.append(band(6, 10, 16, G['upper']['label'], '#7a6ad0'))
+    s.append(band(1, 3, 38, G['three']['label'] + ' (MN 2 · MN 22)', '#3a8f6a'))
+    s.append(band(6, 10, 38, G['upapatti']['label'], 'var(--muted)', True))
+    s.append(band(6, 10, 60, G['bhava']['label'], 'var(--muted)', True))
+    s.append(_t(x0 - 8, 29, 'AN 10.13', 10, anchor='end', fill='var(--muted)'))
+    s.append(_t(x0 - 8, 51, 'กลุ่มย่อย', 10, anchor='end', fill='var(--muted)'))
+    s.append(_t(x0 - 8, 73, 'AN 4.131', 10, anchor='end', fill='var(--muted)'))
+    for f in F:
+        x = X(f['n']) + cw / 2
+        s.append(f'<circle cx="{x}" cy="92" r="10" fill="{"#c0563a" if f["n"] <= 5 else "#7a6ad0"}"/>' + _t(x, 96, '๐๑๒๓๔๕๖๗๘๙'[f['n'] % 10] if f['n'] < 10 else '๑๐', 10.5, fill='#fff', weight=700))
+        nm = f['name']
+        if len(nm) > 7:
+            cut = {'สีลัพพตปรามาส': ('สีลัพพต-', 'ปรามาส'), 'สักกายทิฏฐิ': ('สักกาย-', 'ทิฏฐิ')}.get(nm, (nm[:6], nm[6:]))
+            s.append(_t(x, 112, cut[0], 9.5, fill='var(--ink)', weight=700)); s.append(_t(x, 123, cut[1], 9.5, fill='var(--ink)', weight=700))
+        else:
+            s.append(_t(x, 116, nm, 10, fill='var(--ink)', weight=700))
+    for r, st in enumerate(ST):
+        y = top + r * rh
+        s.append(f'<rect x="10" y="{y + 4}" width="{W - 20}" height="{rh - 8}" rx="8" fill="color-mix(in srgb,var(--accent) {4 + r * 2}%, transparent)"/>')
+        nm = st['stage']; sub = ''
+        if '(' in nm: nm, sub = nm.split(' (')[0], '(' + nm.split(' (')[1]
+        lab = _t(18, y + rh / 2 + (0 if sub else 5), nm, 12, anchor='start', fill='var(--accent)', weight=700) + (_t(18, y + rh / 2 + 13, sub, 9, anchor='start', fill='var(--muted)') if sub else '') + _t(lw + 2, y + rh / 2 + 5, '↗', 11, anchor='end', fill='var(--muted)')
+        s.append(link(st['section'], f'<rect x="12" y="{y + 6}" width="{lw - 8}" height="{rh - 12}" rx="7" fill="transparent"/>' + lab, nm))
+        cut, cd = set(st.get('cut', [])), set(st.get('cut_dashed', []))
+        for f in F:
+            n = f['n']; x = X(n) + cw / 2; yy = y + rh / 2
+            if n in cut:
+                s.append(f'<rect x="{x - 19}" y="{yy - 11}" width="38" height="22" rx="6" fill="color-mix(in srgb,#3a8f6a 22%, var(--panel))" stroke="#3a8f6a"/>')
+                s.append(f'<path d="M{x - 12},{yy + 6} L{x + 12},{yy - 6}" stroke="#3a8f6a" stroke-width="3" stroke-linecap="round"/>')
+            elif n in cd:
+                s.append(f'<rect x="{x - 19}" y="{yy - 11}" width="38" height="22" rx="6" fill="none" stroke="#3a8f6a" stroke-dasharray="4 3"/>')
+                s.append(f'<path d="M{x - 12},{yy + 6} L{x + 12},{yy - 6}" stroke="#3a8f6a" stroke-width="2.4" stroke-dasharray="4 3" stroke-linecap="round"/>')
+            else:
+                s.append(f'<rect x="{x - 19}" y="{yy - 11}" width="38" height="22" rx="6" fill="color-mix(in srgb,{"#c0563a" if n <= 5 else "#7a6ad0"} 10%, var(--panel))" stroke="var(--line)"/>')
+        if False and st.get('extra'):
+            ex = st['extra']; xe = X(10) + cw + 10
+            words, lines, cur = ex.split(' '), [], ''
+            for w in words:
+                if len(cur + ' ' + w) > 26 and cur: lines.append(cur); cur = w
+                else: cur = (cur + ' ' + w).strip()
+            lines.append(cur)
+            for k, ln in enumerate(lines[:2]):
+                s.append(_t(xe, y + rh / 2 + 4 - (len(lines[:2]) - 1) * 7 + k * 14, ln, 10.5, anchor='start', fill='var(--ink)'))
+    lx = x0 - 100
+    s.append(f'<rect x="{lx}" y="{H - 22}" width="14" height="12" rx="3" fill="color-mix(in srgb,#3a8f6a 22%, var(--panel))" stroke="#3a8f6a"/>' + _t(lx + 20, H - 12, 'ตัวบทตรัสว่าละแล้ว', 10.5, anchor='start', fill='var(--muted)'))
+    s.append(f'<rect x="{lx + 140}" y="{H - 22}" width="14" height="12" rx="3" fill="none" stroke="#3a8f6a" stroke-dasharray="3 2"/>' + _t(lx + 160, H - 12, 'การอ่านของห้อง', 10.5, anchor='start', fill='var(--muted)'))
+    s.append('</svg>'); return ''.join(s)
+
+
+def add_links(svg, spots):
+    """ใส่จุดกดโปร่งใสลงบนภาพเดิม: spots = [(x, y, w, h, section, label)]"""
+    a = ''.join(link(sec, f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="8" fill="transparent" class="hot"/>', lab) for x, y, w, h, sec, lab in spots)
+    return svg.replace('</svg>', a + '</svg>')

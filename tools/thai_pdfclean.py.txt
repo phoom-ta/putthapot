@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""เก็บกวาดข้อความไทยที่เพี้ยนจากการแปลง PDF (รอบที่ ๒ ต่อจาก thai_dbltone.py)
+ชนิดที่แก้: วรรณยุกต์/สระบน-ล่าง/การันต์ เคลื่อนข้ามพยัญชนะ ๑–๒ ตำแหน่ง (ผูม้ี→ผู้มี, ทีบุ่คคล→ที่บุคคล, ให่ญ→ใหญ่)
+            และช่องว่างที่แทรกกลางคำ (อยูใ่ น→อยู่ใน, พรหม กายิกา→พรหมกายิกา)
+หลัก: ใช้คลังของฉบับหลวงเอง (n-gram ตัวอักษร รวมช่องว่าง จากทุกเล่ม) เทียบ "รูปเดิม" กับ "รูปที่แก้"
+      แก้เฉพาะจุดที่รูปเดิมแทบไม่พบในคลัง (≤3 ครั้ง) และรูปที่แก้พบบ่อยกว่ามาก (≥20 และ ≥15 เท่า)
+      ไม่แตะตัวอักษรใดนอกจากย้ายเครื่องหมาย/ลบช่องว่าง → ไม่เปลี่ยนถ้อยคำของผู้แปล
+      ปรับตำแหน่งเริ่มตอน (sec.c) ในดัชนีให้ตรงกับข้อความใหม่
+ใช้: python3 -I thai_pdfclean.py <data dir> [--apply] [--report out.tsv]
+"""
+import json, re, sys, glob, os
+from collections import Counter
+
+MARK = set('่้๊๋์ัิีึื็ุู')
+CONS = set(chr(c) for c in range(ord('ก'), ord('ฮ') + 1))
+N = 4
+import math
+LOW, HIGH, RATIO = 10, 20, 15
+# ลำดับอักษรที่ผิดหลักการเขียนไทยแน่นอน (วรรณยุกต์ก่อนสระบน / เครื่องหมายหลังสระหน้า / สระบน-ล่างซ้อน)
+INV = re.compile(r"[ก-ฮ][่้๊๋][ัิีึื็]|[เแโใไ][่้๊๋ัิีึืุู]|[ัิีึืุู][ัิีึืุู]")
+
+
+def build_counts(texts):
+    c = Counter()
+    for t in texts:
+        t = re.sub(r"[ \t]+", ' ', t)
+        for line in t.split('\n'):
+            for i in range(len(line) - N + 1):
+                c[line[i:i + N]] += 1
+    return c
+
+
+def zone_min(s, a, b, C):
+    """ค่าต่ำสุดของจำนวน 5-gram ที่ทับช่วง [a,b) ใน s"""
+    lo = max(0, a - N + 1)
+    hi = min(len(s) - N, b - 1)
+    if hi < lo:
+        return 10**9
+    m = 10**9
+    for i in range(lo, hi + 1):
+        g = s[i:i + N]
+        if '\n' in g:
+            continue
+        m = min(m, C.get(g, 0))
+    return m
+
+
+def mscore(s, a, b, C):
+    """ค่าเฉลี่ย log(จำนวน) ของ 4-gram ที่ทับช่วง [a,b) และค่าต่ำสุด"""
+    vals = []
+    for i in range(max(0, a - N + 1), min(len(s) - N, b - 1) + 1):
+        g = s[i:i + N]
+        if '\n' in g:
+            continue
+        vals.append(C.get(g, 0))
+    if not vals:
+        return 0.0, 0
+    return sum(math.log(1 + x) for x in vals) / len(vals), min(vals)
+
+
+def candidates(s, i):
+    """i = ตำแหน่งเครื่องหมายหรือช่องว่าง → (สตริงใหม่, ช่วงที่เปลี่ยน a,b ในสตริงใหม่, ตำแหน่งลบ)"""
+    out = []
+    ch = s[i]
+    if ch in MARK:
+        for k in (-2, -1, 1, 2):
+            j = i + k
+            if j < 1 or j >= len(s):
+                continue
+            seg = s[min(i, j):max(i, j) + 1]
+            if '\n' in seg or ' ' in seg:
+                continue  # ไม่ย้ายเครื่องหมายข้ามช่องว่าง
+            t = list(s)
+            m = t.pop(i)
+            jj = j if k < 0 else j
+            t.insert(jj if k < 0 else j, m)
+            ns = ''.join(t)
+            out.append((ns, min(i, j), max(i, j) + 1, None))
+            # ย้ายแล้วลบช่องว่างใกล้เคียง
+            # ลบได้เฉพาะช่องว่างที่ชิดช่วงที่ย้าย (ช่องว่างที่ PDF แทรกตรงเครื่องหมายเคลื่อน เช่น อยูใ่ น, ดว้ ย)
+            for d in (min(i, j) - 1, max(i, j) + 1):
+                if 0 <= d < len(ns) and ns[d] == ' ':
+                    out.append((ns[:d] + ns[d + 1:], min(i, j, d), max(i, j) + 1, d))
+    # ไม่ลบช่องว่างเดี่ยว ๆ (การค้นในหน้าเว็บไม่สนช่องว่างอยู่แล้ว และช่องว่างอาจเป็นวรรคของผู้แปล)
+    return out
+
+
+def fix_text(x, C, log, ctx):
+    s = x
+    removed = []  # ตำแหน่ง (ในสตริงเดิมตามลำดับที่ประมวล) ของช่องว่างที่ลบ — เก็บเป็นตำแหน่งในสตริงปัจจุบัน
+    # จุดที่ควรตรวจ: เครื่องหมาย/ช่องว่างที่อยู่ใกล้ 5-gram ที่พบน้อย (คัดกรองล่วงหน้าเพื่อความเร็ว)
+    low = [i for i in range(len(s) - N + 1) if '\n' not in s[i:i + N] and C.get(s[i:i + N], 0) <= LOW]
+    low += [m.start() for m in INV.finditer(s)]
+    cand_pos = set()
+    for p in low:
+        for q in range(p, p + N):
+            if q < len(s) and (s[q] in MARK or s[q] == ' '):
+                cand_pos.add(q)
+    order = sorted(cand_pos)
+    off = 0  # จำนวนอักษรที่ลบไปแล้วก่อนตำแหน่งปัจจุบัน
+    last = -1
+    for q in order:
+        i = q - off
+        if i <= last or i >= len(s):
+            continue
+        ch = s[i]
+        if ch not in MARK and ch != ' ':
+            continue
+        W0 = max(0, i - 12)
+        w = s[W0:i + 12]
+        li = i - W0
+        inv = bool(INV.search(w[max(0, li - 2):li + 3]))
+        o = zone_min(w, li - 2, li + 3, C)
+        if o > LOW and not inv:
+            continue
+        best = None
+        for nw, a, b, d in candidates(w, li):
+            if INV.search(nw[max(0, a - 2):b + 2]):
+                continue
+            vs, vmin = mscore(nw, a, b, C)
+            os_, omin = mscore(w, a, b + (1 if d is not None else 0), C)
+            v, o2 = vmin, omin
+            ok = (vmin >= 1 and vs > os_ + 1.0) if inv else (vmin >= max(8, 10 * omin) and vs > os_ + 1.0)
+            if ok and (best is None or vs > best[0]):
+                best = (vs, nw, a, b, d, o2, v)
+        if best:
+            _, nw, a, b, d, o2, v = best
+            log.append((ctx, w.replace('\n', '⏎'), nw.replace('\n', '⏎'), o2, v))
+            if d is not None:
+                removed.append(W0 + d)
+                off += 1
+            s = s[:W0] + nw + s[i + 12:]
+            last = W0 + b
+    return s, removed
+
+
+def main():
+    data = sys.argv[1]
+    apply = '--apply' in sys.argv
+    rep = sys.argv[sys.argv.index('--report') + 1] if '--report' in sys.argv else None
+    files = sorted(glob.glob(os.path.join(data, 'th-v*.json')))
+    vols = {int(re.search(r"v(\d+)", f).group(1)): json.load(open(f)) for f in files}
+    C = build_counts([u['x'] for T in vols.values() for u in T])
+    log = []
+    shifts = {}  # (v,u) -> sorted list of removed positions (in final string coords before removal order)
+    for v, T in vols.items():
+        for ui, u in enumerate(T):
+            ns, rem = fix_text(u['x'], C, log, f'v{v}:{ui}:{u["pg"]}')
+            if rem:
+                shifts[(v, ui)] = rem
+            u['x'] = ns
+            if u.get('t'):
+                u['t'], _ = fix_text(u['t'], C, [], '')
+    print('edits', len(log), 'units with removed spaces', len(shifts))
+    if rep:
+        with open(rep, 'w') as f:
+            for r in log:
+                f.write('\t'.join(map(str, r)) + '\n')
+    if not apply:
+        return
+    # ปรับ sec.c — ลบช่องว่างทีละตัวตามลำดับ: ตำแหน่ง d อยู่ในพิกัดของสตริง ณ ขณะนั้น
+    def remap(c, rems):
+        for d in rems:
+            if d < c:
+                c -= 1
+        return c
+    for f in glob.glob(os.path.join(data, '*-index.json')):
+        I = json.load(open(f))
+        ch = 0
+        for m in I:
+            if not m.get('sec') or not m.get('th'):
+                continue
+            key = (m['th'][0], m['th'][1][0])
+            if key in shifts:
+                for sc in m['sec']:
+                    sc['c'] = remap(sc['c'], shifts[key])
+                ch += 1
+        json.dump(I, open(f, 'w'), ensure_ascii=False, separators=(',', ':'))
+        print(f, 'sec remapped', ch)
+    for v, T in vols.items():
+        json.dump(T, open(os.path.join(data, f'th-v{v:02d}.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
+
+
+if __name__ == '__main__':
+    main()

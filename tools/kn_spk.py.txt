@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""ป้ายผู้พูดไทยของขุททกนิกาย (เล่ม ๒๕) — ขั้นหลัง spk_merge
+- U = ไม่ระบุผู้กล่าวในตัวบท: ธรรมบททั้งหมด และช่วงที่ท่อนบาลีที่จับคู่ไว้ส่วนใหญ่ติดป้าย 'ไม่ระบุผู้กล่าวในตัวบท' (สุตตนิบาต)
+- อุทาน: วลี "…ทรงเปล่งอุทานนี้ในเวลานั้นว่า" = N และคาถาอุทานต่อจากนั้นจนจบหน่วย = B (กรอบ udānaṁ udānesi)
+- อิติวุตตกะ: วลีกรอบ "พระสูตรนี้พระผู้มีพระภาคตรัสแล้ว… ข้าพเจ้าได้สดับมาแล้วว่า" / "เนื้อความแม้นี้…" = N ส่วนอื่น = B
+ใช้: kn_spk.py segmap.json <data dir> [--write]
+"""
+import json, re, sys, collections
+S = json.load(open(sys.argv[1])); D = sys.argv[2]; WRITE = '--write' in sys.argv
+UNATTR = 'ไม่ระบุผู้กล่าวในตัวบท'
+I = {m['id']: m for m in json.load(open(f'{D}/kn-index.json'))}
+TH = json.load(open(f'{D}/th-v25.json'))
+SP = json.load(open(f'{D}/spk-v25.json'))
+G = {}
+UD_PH = re.compile(r"(?:ลำดับนั้น(?:แล)?|ครั้งนั้น(?:แล)?|ก็)?\s*(?:พระผู้มีพระภาค|พระศาสดา)[^ฯ\[]{0,120}?เปล่งอุทาน(?:นี้)?(?:ในเวลา(?:นั้น|นี้))?\s*ว่า")
+ITI_FR = [re.compile(r"(?:\[[๐-๙]+\]\s*)?จริงอยู่\s*พระสูตรนี้พระผู้มีพระภาคตรัสแล้ว[^ฯ]{0,120}?ได้สดับมาแล้ว(?:ว่า|มา)"),
+          re.compile(r"พระผู้มีพระภาคได้ตรัสเนื้อความนี้แล้ว\s*ในพระสูตรนั้น\s*พระผู้มีพระภาคตรัสคาถาประพันธ์(?:ดังนี้)?ว่า"),
+          re.compile(r"เนื้อความแม้นี้พระผู้มีพระภาคตรัสแล้ว\s*เพราะเหตุนั้น\s*ข้าพเจ้าได้สดับมาแล้ว(?:ฉะนี้แล)?\s*ฯ?")]
+NOTB = re.compile(r"ข้าแต่|ข้าพระองค์|ข้าพระพุทธเจ้า|พระเจ้าข้า|เจ้าข้า|ท่านพระโคดม|พระโคดม|ขอพระองค์|พระองค์|ทูล|ถาม")
+ABBR_O = re.compile(r"^\s*(?:\[[๐-๙]+\]\s*)?(?!พ\.)[ก-ฮ][ก-ฮะาิีึืุูั]{0,2}\.\s")
+SPK_INTRO = re.compile(r"\s*(?:\[[๐-๙]+\]\s*)?(?!ข้าพเจ้า|ลำดับนั้น|ครั้งนั้น|ครั้นแล้ว)[^\sฯ]{2,30}?(?:ทูลถาม(?:ปัญหา)?|ถาม|ตอบ|กล่าว|ทูล|กราบทูล|ตรัส(?:ตอบ|พยากรณ์)?)ว่า(?![งย])\s*")
+NEXT_INTRO = re.compile(r"[^\sฯ]{2,30}?(?:ทูลถาม|ทูล|กราบทูล|ตรัส(?:ถาม|ตอบ)?|กล่าว|ถาม|ตอบ)ว่า(?![งย])")
+OTHER_CUE = re.compile(r"ข้าแต่|ข้าพระองค์|พระเจ้าข้า|เจ้าข้า|ทูลรับ|ทูลถาม|กราบทูล|ทูลว่า|ผู้มีอายุ|อาวุโส|ดูกรสมณะ|ท่านพระโคดม|พระโคดมผู้เจริญ|ข้าพเจ้า|ถวายบังคม|เข้าไปหา|เข้าไปเฝ้า|พระศาสดารับสั่ง|ขอประทาน|^\s*(?:ลำดับนั้น|ครั้งนั้น)(?:แล)?\s*(?:เมื่อ)?ท่านพระ|(?:ครั้นแล้ว|ได้)(?:คิด|ดำริ)ว่า|^\s*ดำริว่า|ท่านผู้เจริญ|น่าอัศจรรย์หนอ|ทรงหมาย")
+ABBR_B = re.compile(r"^\s*(?:\[[๐-๙]+\]\s*)?พ\.\s")
+RESTART = re.compile(r"(?<=[\s.])(?:ลำดับนั้น|ครั้งนั้น|ครั้นแล้ว|(?:ท่านพระ|ภิกษุ|นาย|พระนาง)?[^\s]{0,24}?(?:ทูลรับ|รับคำ)[^\s]{0,30}แล้ว)")
+NARR_SENT = re.compile(r"(?:(?<=[\sฯ.\]])|^)(?:ก็|ลำดับนั้น(?:แล)?\s*|ครั้งนั้น(?:แล)?\s*)?(?:(?:ท่าน(?:พระ)?|ภิกษุ|นาย|พระนาง)[^\s]{0,30}?(?:ทูลรับ|รับคำ)[^\sฯ]{0,40}?แล้ว[^ฯ]{0,120}?(?=ฯ|ว่า|$)|ครั้นแล้วได้กล่าวกะ[^\sฯ]{0,40}(?:\s[^\sฯ]{1,30}){0,2}?ว่า|(?:ก็)?ท่าน(?:พระ)?[^\s]{1,30}?ได้เป็นพระอรหันต์รูปหนึ่งในจำนวนพระอรหันต์ทั้งหลาย\s*ฯ?)")
+stat = collections.Counter()
+
+
+def spans_of(lab):
+    out = []
+    for i, l in enumerate(lab):
+        if out and out[-1][2] == l:
+            out[-1][1] = i + 1
+        else:
+            out.append([i, i + 1, l])
+    return out
+
+
+for sid, o in S.items():
+    g = I[o.get('sid', sid)]['g']
+    u = o['u']; X = TH[u]['x']; n = len(X)
+    sp = SP.get(str(u))
+    if not sp:
+        continue
+    lab = [None] * n
+    for a, b, l in sp:
+        for i in range(a, min(b, n)): lab[i] = l
+    before = list(lab)
+    if g == 'dhp':
+        lab = ['U' if l != 'H' else l for l in lab]
+    if g == 'snp':
+        segs = []
+        for i_ in o.get('ids', [o.get('sid', sid)]):
+            G.setdefault(g, {x['id']: x['segs'] for x in json.load(open(f'{D}/kn-{g}.json'))}); segs += G[g][i_]
+        un = [0] * n; tot = [0] * n
+        for k, a, b in o['m']:
+            for i in range(a, min(b, n)):
+                tot[i] += 1; un[i] += segs[k]['s'] == UNATTR
+        for a, b, l in spans_of(lab):
+            if l in ('O', '?', 'B') or (l == 'N' and b - a >= 40):
+                c = sum(tot[a:b]); cu = sum(un[a:b])
+                if c and cu / c >= 0.6:
+                    for i in range(a, b): lab[i] = 'U'
+        # คาถาโต้ตอบที่ไทยไม่มีตัวบอกผู้พูดระหว่างบท (เช่น ปราภวสูตร): ช่วง O ยาวที่ segmap ให้ B
+        # ถ้าเริ่มที่ขอบบท (หลัง ฯ / ขึ้นบรรทัด) และไม่มีคำกราบทูล → B
+        segB = [None] * n
+        for k, a, b in o['m']:
+            for i in range(a, min(b, n)): segB[i] = segs[k]['s'] == 'B'
+        cuts = [0] + [m.end() for m in re.finditer(r"ฯ|\n", X)] + [n]
+        for a, b in zip(cuts, cuts[1:]):
+            if b - a < 30 or any(l != 'O' for l in lab[a:b]):
+                continue
+            nb = sum(1 for q in range(a, b) if segB[q]); nm = sum(1 for q in range(a, b) if segB[q] is not None)
+            t = X[a:b]
+            if nm and nb / nm >= 0.5 and not NOTB.search(t) and not ABBR_O.match(t):
+                for q in range(a, b): lab[q] = 'B'
+                stat[('snp-verse-turn',)] += 1
+        # "<ผู้พูด>ถาม/ตอบ/กล่าวว่า <คำพูด> ฯ" ที่ทั้งชิ้นเป็น N → วลีนำ N คำพูด = O (หรือ B ถ้าผู้พูดคือพระผู้มีพระภาค)
+        P = list(zip(cuts, cuts[1:]))
+        for pi, (a, b) in enumerate(P):
+            m = SPK_INTRO.match(X, a, b)
+            if not m or not X[a:b].strip():
+                continue
+            who = 'B' if re.search(r"พระผู้มีพระภาค|ตรัส", m.group(0)) else 'O'
+            a1 = a + len(X[a:m.end()]) - len(X[a:m.end()].lstrip())
+            for q in range(a1, m.end()):
+                if lab[q] in ('B', 'O', '?', 'U'): lab[q] = 'N'  # วลีนำผู้พูด (มักเป็นคำที่ผู้แปลเติม) = สีผู้รวบรวม
+            s0, s1 = m.end(), b
+            if m.end() >= b - 3 and pi + 1 < len(P):  # วลีนำอยู่ท้ายบรรทัด คำพูดอยู่ชิ้นถัดไป
+                s0, s1 = P[pi + 1]
+            if s1 - s0 < 15 or sum(l == "N" for l in lab[s0:s1]) < 10:
+                continue
+            nx = NEXT_INTRO.search(X, s0, s1)  # คำพูดหยุดที่วลีนำของผู้พูดคนถัดไปในชิ้นเดียวกัน
+            if nx:
+                s1 = nx.start()
+            for q in range(s0, s1):
+                if lab[q] == 'N': lab[q] = who
+            stat[('snp-intro', who)] += 1
+        # ทั้งหน่วยไม่มีผู้พูดอื่นเลยและส่วนใหญ่เป็น U → เศษ O/? ที่ค้าง = U
+        if lab.count('U') > 0.6 * n and not any(l in ('B',) for l in lab):
+            lab = ['U' if l in ('O', '?') else l for l in lab]
+    if g == 'ud':
+        for m in UD_PH.finditer(X):
+            a = m.start() + len(m.group(0)) - len(m.group(0).lstrip())
+            for i in range(a, m.end()): lab[i] = 'N'
+            e = X.find('[', m.end())  # คาถาอุทานจบที่ข้อถัดไป หรือจบหน่วย
+            e = n if e < 0 else e
+            for i in range(m.end(), e):
+                if lab[i] != 'H': lab[i] = 'B'
+    if g == 'iti':
+        lab = ['B' if l in ('O', '?', 'N') else l for l in lab]
+        for r in ITI_FR:
+            for m in r.finditer(X):
+                for i in range(m.start(), m.end()): lab[i] = 'N'
+    if g in ('ud', 'snp'):
+        # ช่วง B ที่ทั้ง segmap (บาลี) ว่าไม่ใช่พระดำรัส และไทยมีตัวบอกคำผู้อื่น/คำบรรยาย → ตามป้าย segmap
+        segs2 = []
+        for i_ in o.get('ids', [o.get('sid', sid)]):
+            G.setdefault(g, {x['id']: x['segs'] for x in json.load(open(f'{D}/kn-{g}.json'))}); segs2 += G[g][i_]
+        sl = [None] * n
+        for k, a, b in o['m']:
+            c = segs2[k]['s']
+            for i in range(a, min(b, n)): sl[i] = 'B' if c == 'B' else 'N' if c in ('N', 'H') else 'O'
+        cuts2 = sorted(set([0] + [m.end() for m in re.finditer(r"ฯ|\n", X)] + [m.start() for m in RESTART.finditer(X)] + [m.start() for m in re.finditer(r"ข้าแต่", X)] + [n]))
+        for a, b in zip(cuts2, cuts2[1:]):
+            idx = [q for q in range(a, b) if lab[q] == 'B']
+            if len(idx) < 20:
+                continue
+            t = X[idx[0]:idx[-1] + 1]
+            if ABBR_B.match(t) or not OTHER_CUE.search(t):
+                continue
+            ms = [sl[q] for q in idx if sl[q]]
+            if not ms or sum(x == 'B' for x in ms) > 0.4 * len(ms):
+                continue
+            to = collections.Counter(x for x in ms if x != 'B').most_common(1)[0][0]
+            for q in idx: lab[q] = to
+            stat[('b-clean', g, to)] += 1
+    if g in ('ud', 'snp'):
+        # ประโยคบรรยายสำเร็จรูป (ทูลรับ/รับคำ…แล้ว · ครั้นแล้วได้กล่าวกะ…ว่า · ได้เป็นพระอรหันต์รูปหนึ่ง) ที่ segmap ไม่ได้ว่าเป็นพระดำรัส → N
+        for m in NARR_SENT.finditer(X):
+            a, e = m.start(), m.end()
+            ms = [sl[q] for q in range(a, e) if sl[q]]
+            if ms and sum(x == 'B' for x in ms) > 0.5 * len(ms):
+                continue
+            for q in range(a, e):
+                if lab[q] in ('B', 'O'): lab[q] = 'N'
+            stat[('narr-sent', g)] += 1
+    if g == 'snp':
+        # "พระพุทธนิมิตตรัสถามว่า" เป็นคำเติมของผู้แปล บาลีไม่ระบุผู้ถาม → วลีนำ N คำถามจนถึง ฯ = O
+        for m in re.finditer(r"พระพุทธนิมิต(?:ตรัส|ทูล)[^\sฯ]{0,24}?ว่า", X):
+            for q in range(m.start(), m.end()): lab[q] = 'N'
+            e = X.find('ฯ', m.end()); e = n if e < 0 else e + 1
+            nx = re.compile(r"พระผู้มีพระภาค(?:ตรัส|ทรง)|พระพุทธนิมิต").search(X, m.end(), e)
+            if nx: e = nx.start()
+            for q in range(m.end(), e):
+                if lab[q] != 'H': lab[q] = 'O'
+            stat[('nimitta',)] += 1
+    for m in re.finditer(r"(?:(?<=^)|(?<=\n)|(?<=ฯ))\s*(?!พ\.)[ก-ฮ][ก-ฮะาิีึืุูั]{0,3}\.\s", X):  # ตัวย่อผู้พูด (กสิ. อ.) = ป้ายของคำที่ตามมา
+        if m.end() < n:
+            for q in range(m.start(), m.end()): lab[q] = lab[m.end()]
+    mt = re.match(r"\s*[^\s\[ฯ]{2,40}?\s?สูตร(?:ที่)?\s*[๐-๙]+\s*", X)  # ชื่อสูตรที่ติดมาต้นหน่วย = หัวข้อ
+    if mt:
+        for q in range(mt.end()): lab[q] = 'H'
+    for i in range(n):
+        if lab[i] != before[i]: stat[(g, before[i], lab[i])] += 1
+    SP[str(u)] = spans_of(lab)
+import os
+OVF = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'kn_overrides.json')
+for sid, t0, t1, l in (json.load(open(OVF))['thai'] if os.path.exists(OVF) else []):
+    u = I[sid]['th'][1][0]; X = TH[u]['x']; a = X.find(t0); b = X.find(t1, max(a, 0))
+    if a < 0 or b < 0:
+        print('override not found', sid, t0); continue
+    b += len(t1); lab = []
+    for x, y, z in SP[str(u)]: lab += [z] * (y - x)
+    lab[a:b] = [l] * (b - a); SP[str(u)] = spans_of(lab); stat[('override',)] += 1
+print(sorted(stat.items(), key=lambda x: -x[1])[:20])
+if WRITE:
+    json.dump(SP, open(f'{D}/spk-v25.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+    print('written')

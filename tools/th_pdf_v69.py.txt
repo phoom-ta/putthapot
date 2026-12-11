@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""v69: แก้ข้อความเพี้ยนจาก PDF ทั้งคลัง (รักษาความยาว ตำแหน่งอักษรไม่เลื่อน)
+ไซ้ร→ไซร้ · ไห้ม→ไหม้ · ทีสุ่ด→ที่สุด · บ้า ง→บ้า(ZWSP)ง
+ใช้: th_pdf_v69.py <data dir> [--write]"""
+import json,sys
+D=sys.argv[1]; W='--write' in sys.argv
+R=[('ไซ้ร','ไซร้'),
+   ('ไห้ม','ไหม้'),
+   ('ทีสุ่ด','ที่สุด'),
+   ('บ้า ง','บ้า​ง')]
+tot={a:0 for a,b in R}
+for v in range(9,26):
+    f=f'{D}/th-v{v:02d}.json'; T=json.load(open(f)); ch=0
+    for t in T:
+        x=t['x']
+        for a,b in R:
+            assert len(a)==len(b)
+            n=x.count(a)
+            if n: tot[a]+=n; x=x.replace(a,b); ch+=n
+        t['x']=x
+    if W and ch: json.dump(T,open(f,'w'),ensure_ascii=False,separators=(',',':'))
+print({k.encode('unicode_escape').decode():v for k,v in tot.items()})

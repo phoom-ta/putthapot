@@ -1,0 +1,30 @@
+"""คำนวณ sec.b (% พระดำรัส) และ sec.w (ผู้พูดอื่นที่พบมาก) ใหม่จากป้ายบาลี: secstat.py <data> <prefix>... [--check]"""
+import json, sys, glob, collections
+D = sys.argv[1]; CHECK = '--check' in sys.argv
+def calc(segs, sec):
+    ks = [next((k for k, x in enumerate(segs) if x['i'] == sc['i']), None) for sc in sec]
+    out = []
+    for n, sc in enumerate(sec):
+        a = ks[n] or 0; b = ks[n + 1] if n + 1 < len(ks) and ks[n + 1] is not None else len(segs)
+        sp = [x for x in segs[a:b] if x['s'] != 'H' and not x['i'].split(':')[1].startswith('0.')]
+        bb = round(100 * sum(1 for x in sp if x['s'] == 'B') / (len(sp) or 1))
+        w = [k for k, _ in collections.Counter(x['s'] for x in sp if x['s'] not in ('B', 'N', 'H')).most_common(2)]
+        out.append((bb, w))
+    return out
+for pre in [a for a in sys.argv[2:] if not a.startswith('--')]:
+    I = json.load(open(f'{D}/{pre}-index.json')); G = {}
+    for f in glob.glob(f'{D}/{pre}-*.json'):
+        if f.endswith('index.json'): continue
+        for su in json.load(open(f)): G[su['id']] = su['segs']
+    ok = bad = 0
+    for m in I:
+        if not m.get('sec') or m['id'] not in G: continue
+        res = calc(G[m['id']], m['sec'])
+        for sc, (bb, w) in zip(m['sec'], res):
+            if CHECK:
+                if sc.get('b') == bb: ok += 1
+                else: bad += 1
+            else:
+                sc['b'] = bb; sc['w'] = w
+    if CHECK: print(pre, 'match', ok, 'diff', bad)
+    else: json.dump(I, open(f'{D}/{pre}-index.json', 'w'), ensure_ascii=False, separators=(',', ':'))

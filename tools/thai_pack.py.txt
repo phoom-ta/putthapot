@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""รวมข้อความฉบับหลวงกับดัชนี SC เป็นไฟล์สำหรับหน้าเว็บ
+ใช้: python3 -I thai_pack.py parsed.json map2.json site/data
+ผลลัพธ์:
+  data/th-v15.json ... : [{t ชื่อสูตรไทย, pg [หน้าแรก, หน้าสุดท้าย], k [ข้อแรก, ข้อสุดท้าย], x ข้อความ (ย่อหน้าคั่นด้วย \n), sc [รหัส SC ที่ผูก]}]
+  data/sn-index.json : เพิ่ม th = [เล่ม, [ลำดับหน่วยไทย]], tt = ชื่อไทย, how = วิธีจับคู่
+"""
+import json, re, sys
+
+vols = json.load(open(sys.argv[1]))
+M = json.load(open(sys.argv[2]))
+out = sys.argv[3]
+PRE = sys.argv[4] if len(sys.argv) > 4 else 'sn'
+V0 = int(sys.argv[5]) if len(sys.argv) > 5 else 15
+VOLS = list(range(V0, V0 + len(vols)))
+index = json.load(open(out + f'/{PRE}-index.json'))
+
+TH = '๐๑๒๓๔๕๖๗๘๙'
+
+
+def tdig(n):
+    return ''.join(TH[int(c)] for c in str(n))
+
+
+NOTE = re.compile(r"\[\*\*.*?\*\*\]", re.S)
+
+
+def paras(text):
+    # ตัดหมายเหตุของผู้พิมพ์ไฟล์ (ไม่ใช่เนื้อพระไตรปิฎก) เช่น [** ... **]
+    text = NOTE.sub('', text)
+    lines = [l.strip() for l in text.split('\n') if l.strip()]
+    ps = []
+    for l in lines:
+        newp = (not ps) or l.startswith('[') or re.match(r"^[ก-ฮ]{1,3}\.\s", l) or l.startswith('พระผู้มีพระภาคตรัส')
+        if newp:
+            ps.append(l)
+        else:
+            prev = ps[-1]
+            # ต่อบรรทัด: ถ้าบรรทัดก่อนจบด้วยตัวอักษรไทย ต่อชิดกัน ไม่เช่นนั้นเว้นวรรค
+            ps[-1] = prev + ('' if re.search(r"[ก-๙]$", prev) and re.match(r"^[ก-๙]", l) else ' ') + l
+    return '\n'.join(ps)
+
+
+back = {}
+for k, r in M.items():
+    for i in r['u']:
+        back.setdefault((r['v'], i), []).append(k)
+
+for v, units in zip(VOLS, vols):
+    arr = []
+    for i, u in enumerate(units):
+        ps = [p for p in u['pages'] if p]
+        title = (u['title'] or '').strip()
+        if u.get('title2'):
+            title += ' – ' + u['title2']
+        arr.append({'t': title, 'pg': [min(ps), max(ps)] if ps else None,
+                    'k': [u['kho'][0], u['kho'][-1]] if u['kho'] else None,
+                    'x': paras(u['text']), 'sc': back.get((v, i), [])})
+    json.dump(arr, open(f'{out}/th-v{v:02d}.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+
+for s in index:
+    r = M.get(s['id'])
+    if r and r['u']:
+        s['th'] = [r['v'], r['u']]
+        s['how'] = r['how']
+        u = vols[r['v'] - V0][r['u'][0]]
+        s['tt'] = (u['title'] or '').strip()
+json.dump(index, open(out + f'/{PRE}-index.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+print('ok', sum(1 for s in index if 'th' in s), 'of', len(index))
